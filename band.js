@@ -70,17 +70,17 @@ class SegueBand {
   }
   // Six basses. All of them stand on a clean sine, so they stay deep; what lies on top makes the character.
   low(n, at, g, keep, end, hz) {
-    const c = this.ctx, kind = n.kind ?? 'round', top = c.createGain(), f = c.createBiquadFilter(), len = end - at, stop = end + 0.25, v = n.gain, osc = (wave, freq, cents, to) => { const o = c.createOscillator(); if (typeof wave === 'string') o.type = wave; else o.setPeriodicWave(wave); o.frequency.value = freq; o.detune.value = cents; o.connect(to); o.start(at); o.stop(stop); keep(o); return o; };
+    const c = this.ctx, open = 0.35 + 0.65 * (n.open ?? 1), kind = n.kind ?? 'round', top = c.createGain(), f = c.createBiquadFilter(), len = end - at, stop = end + 0.25, v = n.gain, osc = (wave, freq, cents, to) => { const o = c.createOscillator(); if (typeof wave === 'string') o.type = wave; else o.setPeriodicWave(wave); o.frequency.value = freq; o.detune.value = cents; o.connect(to); o.start(at); o.stop(stop); keep(o); return o; };
     const body = c.createGain(); body.gain.value = { round: 0.42, deep: 0.95, pluck: 0.6, reese: 0.6, acid: 0.62, wobble: 0.62 }[kind]; body.connect(g); f.type = 'lowpass'; f.connect(top).connect(g);
-    const sine = osc('sine', hz, 0, body); top.gain.value = { round: 0.55, deep: 0.16, pluck: 0.42, reese: 0.2, acid: 0.2, wobble: 0.26 }[kind];
-    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.62 * v, at + 0.008); if (kind === 'pluck') g.gain.setTargetAtTime(0.18 * v, at + 0.03, 0.14); if (kind === 'deep') g.gain.setTargetAtTime(0.2 * v, at + 0.1, Math.max(0.2, len * 0.6)); g.gain.setTargetAtTime(0, Math.max(at + 0.03, end - 0.03), 0.02);
-    const sweep = (from, high, to, up, down) => { f.frequency.setValueAtTime(from, at); f.frequency.linearRampToValueAtTime(high, at + up); f.frequency.setTargetAtTime(to, at + up, down); };
+    const sine = osc('sine', hz, 0, body); top.gain.value = { round: 0.55, deep: 0.16, pluck: 0.42, reese: 0.2, acid: 0.2, wobble: 0.26 }[kind] * open;
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.62 * v, at + Math.min(len * 0.3, { deep: 0.03, reese: 0.07, wobble: 0.04, round: 0.015 }[kind] ?? 0.006)); if (kind === 'pluck') g.gain.setTargetAtTime(0.18 * v, at + 0.03, 0.14); if (kind === 'deep') g.gain.setTargetAtTime(0.2 * v, at + 0.1, Math.max(0.2, len * 0.6)); g.gain.setTargetAtTime(0, Math.max(at + 0.03, end - 0.03), 0.02);
+    const sweep = (from, high, to, up, down) => { f.frequency.setValueAtTime(from * open, at); f.frequency.linearRampToValueAtTime(high * open, at + up); f.frequency.setTargetAtTime(to * open, at + up, down); }; // it opens up as it comes in
     if (kind === 'round') { sweep(700, 900, 380, 0.01, 0.08); osc(this.waves.low, hz, 0, f); }
     if (kind === 'deep') { sine.frequency.setValueAtTime(hz * 1.8, at); sine.frequency.exponentialRampToValueAtTime(hz, at + 0.06); sweep(500, 500, 220, 0.01, 0.1); osc(this.waves.low, hz * 2, 0, f); }
     if (kind === 'pluck') { f.Q.value = 2.5; sweep(1500, 1700, 220, 0.004, 0.06); osc('sawtooth', hz * 2, 0, f); }
     if (kind === 'reese') { f.Q.value = 1; sweep(420, 760, 480, len * 0.5, len * 0.3 + 0.01); for (const x of [-15, 0, 14]) osc('sawtooth', hz * 2, x, f); }
     if (kind === 'acid') { f.Q.value = 11; sweep(260, 700 + 900 * v, 260, 0.02, 0.09); osc('sawtooth', hz * 2, 0, f); }
-    if (kind === 'wobble') { f.Q.value = 4; f.frequency.setValueAtTime(620, at); const lfo = c.createOscillator(), by = c.createGain(); by.gain.value = 460; lfo.frequency.value = n.wob ?? 4; lfo.connect(by).connect(f.frequency); lfo.start(at); lfo.stop(stop); for (const x of [-8, 8]) osc('sawtooth', hz * 2, x, f); }
+    if (kind === 'wobble') { f.Q.value = 4; f.frequency.setValueAtTime(620 * open, at); const lfo = c.createOscillator(), by = c.createGain(); by.gain.value = 460 * open; lfo.frequency.value = n.wob ?? 4; lfo.connect(by).connect(f.frequency); lfo.start(at); lfo.stop(stop); for (const x of [-8, 8]) osc('sawtooth', hz * 2, x, f); }
   }
   note(p, n, now) {
     const { t, sound, gain, len, hz } = n;

@@ -51,8 +51,17 @@ test('players stay in the key and on the chord', () => {
 });
 test('the bass only plays where the songs leave room for it', () => {
   const a = track(124), b = track(124); let played = 0;
-  for (const kind of all) { const { m, p } = mix(kind, a, b); for (const e of Brain.score(p, m, b.key)) if (e.sound === 'bass') { const k = p.times.findLastIndex((t) => t <= e.t + 0.01), h = Brain.hands(p, (k + 0.5) / p.solo); played++; assert.ok(p.thin[k] || (h.from.low < -0.35 && h.to.low < -0.35), `${kind}, beat ${k}`); } }
+  for (const kind of all) { const { m, p } = mix(kind, a, b); for (const e of Brain.score(p, m, b.key)) if (e.sound === 'bass') { const k = p.times.findLastIndex((t) => t <= e.t + 0.01), h = Brain.hands(p, (k + 0.5) / p.solo); played++; assert.ok(p.thin[k] || (h.to.low < -0.35 && (h.from.low < -0.35 || (e.open < 1 && h.from.low < -0.05))), `${kind}, beat ${k}`); } }
   assert.ok(played > 20);
+});
+test('soft basses creep in, the others start with a punch', () => {
+  const a = track(124), line = (bass) => Brain.touchNotes({ at: 0, beats: 16, kind: 'bass', bass }, Array.from({ length: 17 }, (_, k) => k / 2), a, 0, 0).filter((e) => e.sound === 'bass');
+  for (const kind of Object.keys(Brain.BASSES)) { const x = line(kind), full = Math.max(...x.map((e) => e.gain)); assert.ok(x.length > 5, kind); if (Brain.softly(kind, 16)) { assert.ok(x[0].gain < 0.55 * full && x.at(-1).gain < 0.95 * full, `${kind} jumps in`); x.forEach((e, i) => { if (i) assert.ok(e.open - x[i - 1].open < 0.55, `${kind} jumps at ${e.t}`); }); } else assert.ok(x[0].gain > 0.75 * full, kind); }
+});
+test('a track keeps its bass, and the bass keeps coming back', () => {
+  const a = track(124), P = 60 / 124; let many = 0;
+  for (let c = 0.03; c < 1; c += 0.08) { const x = Brain.touches(a, 0, a.duration - 20, 'club', c).filter((e) => e.kind === 'bass'); if (!x.length) continue; many++; assert.ok(x.length >= 3, `only ${x.length} times`); assert.equal(new Set(x.map((e) => e.bass)).size, 1); x.forEach((e, i) => { if (i) assert.ok(e.at - x[i - 1].at >= 32 * P - 0.01); }); }
+  assert.ok(many > 6); assert.ok(Brain.touches(a, 0, a.duration - 20, 'club', 0.4, { own: 'reese' }).filter((e) => e.kind === 'bass').every((e) => e.bass === 'reese'));
 });
 test('nobody guesses: unclear chords mean no melody, and Off means off', () => {
   const vague = () => track(124, { sure: 20 }), { m, p } = mix('blend', vague(), vague()); assert.ok(Brain.score(p, m, null).every((e) => e.note === undefined));
@@ -60,8 +69,9 @@ test('nobody guesses: unclear chords mean no melody, and Off means off', () => {
   assert.deepEqual(Brain.touches(track(124), 0, 130, 'club', 0.5, { level: 'off' }), []);
 });
 test('sits in between mixes without overlapping itself', () => {
-  const a = track(124, { lead: (b) => (b % 32 < 12 ? 1 : 0) }), P = 60 / 124; let seen = new Set();
-  for (let c = 0.05; c < 1; c += 0.1) for (const style of ['club', 'wild']) {
+  const full = track(124, { lead: (b) => (b % 32 < 12 ? 1 : 0) }), P = 60 / 124; let seen = new Set();
+  const light = { ...full, parts: full.parts.map((p) => ({ ...p, bass: 0.3 })) }; // no bass to take the place of, so the others get their turn
+  for (let c = 0.05; c < 1; c += 0.1) for (const [style, a] of [['club', full], ['wild', full], ['club', light]]) {
     const list = Brain.touches(a, 0, a.duration - 30, style, c, { level: 'more' }).filter((x) => !['stutter', 'lift', 'fill'].includes(x.kind));
     list.forEach((x, i) => { seen.add(x.kind); if (i) assert.ok(x.at >= list[i - 1].at + list[i - 1].beats * P - 0.01, 'overlap'); const T = Array.from({ length: x.beats + 1 }, (_, k) => k * P), notes = Brain.touchNotes(x, T, a, 1, 5); assert.ok(notes.length, x.kind); for (const e of notes) assert.ok(e.t >= -0.01 && e.t < T.at(-1) + 0.01 && e.gain > 0); });
   }
