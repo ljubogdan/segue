@@ -28,7 +28,6 @@ function SegueBrain(C, M, Ear) {
     const from = side(h.from, cut ? 0 : bass(1 - swap), keep * go), to = side(h.to, bass(swap), keep); let x = h.x ?? 0.5 * ease3(u);
     if (!cut && keep < 1) x += (0.5 - x) * (1 - keep) * ease3(u / 0.12) * ease3((1 - u) / 0.12);
     if (x > 0.5) x = 0.5 + (x - 0.5) * go;
-    if (plan.lent) from.low = Math.min(from.low, bass(1 - ease3((u - plan.lent[0]) / plan.lent[1])));
     if (give) { const quiet = swap < 0.5 ? to : from; quiet.mid = Math.min(quiet.mid, -0.34 * give); }
     return { ...h, x, from, to };
   }
@@ -166,11 +165,6 @@ function SegueBrain(C, M, Ear) {
     for (const k of [16, 32, 48, 64, -16, -32]) { const pos = plan.bPos + k * beatOf(b), end = pos + plan.dur * plan.bRate; if (pos < (b.in ?? 0) - 0.05 || end + 30 > b.out || C.loudAt(b, end, 16 * beatOf(b)) < 0.6) continue; const v = rate(pos) - 0.03 * Math.abs(k) / 16; if (v > best.v) best = { pos, v }; }
     return { ...plan, bPos: best.pos };
   }
-  // Before the basses change hands, the old one can step out for two bars while the band's own bass plays.
-  function lend(plan, m) {
-    const n = plan.solo, turn = Math.round(n / 2), low = (u) => hands({ kind: plan.kind }, u); if (!m.bassy || !plan.synced || n < 24 || !(CLASSIC[plan.kind] || M[plan.kind]?.type === 'fade') || ['chop', 'double'].includes(plan.kind)) return plan;
-    return low(0.3).from.low > -0.35 && low(0.4).to.low < -0.35 && low(0.62).to.low > -0.2 ? { ...plan, lent: [(turn - 8 - (SOFT[m.bass] ?? 0) / 2) / n, Math.max(1.5, SOFT[m.bass] ?? 0) / n] } : plan;
-  }
   // Turns a decision into exact times.
   // The new track drops in the middle of the mix, while the old one is still there to be swapped out.
   function dropEarly(plan, { b }) {
@@ -178,7 +172,7 @@ function SegueBrain(C, M, Ear) {
     const half = plan.times[Math.round(plan.solo / 2)] - plan.when, bPos = b.drop - half * plan.bRate;
     return bPos >= (b.in ?? b.start) - 0.05 && Math.abs(plan.bPos + plan.dur * plan.bRate - b.drop) < 0.2 ? { ...plan, bPos: Math.max(0, bPos) } : plan;
   }
-  function planMove(m, o) { const p = tuneIn(rehearse(lend(lock(fill(dropEarly(timing(m, o), o), o.a, o.aPos, o.aRate, o.b, o.now), o), m), o), m, o); return p.fit < 0.2 && ['blend', 'filter', 'double', ...FADES].includes(p.kind) ? tuneIn(timing({ ...m, kind: 'wash' }, o), m, o) : p; } // rhythms that fight are kept apart
+  function planMove(m, o) { const p = tuneIn(rehearse(lock(fill(dropEarly(timing(m, o), o), o.a, o.aPos, o.aRate, o.b, o.now), o), o), m, o); return p.fit < 0.2 && ['blend', 'filter', 'double', ...FADES].includes(p.kind) ? tuneIn(timing({ ...m, kind: 'wash' }, o), m, o) : p; } // rhythms that fight are kept apart
   // Put the new track where its accents really meet the old one's.
   function lock(plan, { a, aPos, aRate, b, now }) {
     if (!plan.synced || !a.low || !b.low || !a.high || !b.high) return plan;
@@ -238,8 +232,8 @@ function SegueBrain(C, M, Ear) {
   }
 
   // ---------- the band ----------
-  // Who can sit in: how they accompany, the lowest note of their hand, and the energy they suit. The bass (`own`) only
-  // plays where the song's bass is out, because two basslines never go together.
+  // Who can sit in: how they accompany, the lowest note of their hand, and the energy they suit. The bass (`own`) never
+  // plays a line of its own over a song: it doubles the one that is there.
   const PLAYERS = {
     bass: { comp: 'bass', energy: [3, 10], own: 1 }, strings: { comp: 'hold', lo: 57, energy: [1, 7] },
     guitar: { comp: 'strum', lo: 52, solo: 1, energy: [2, 8] }, piano: { comp: 'push', lo: 57, solo: 1, energy: [3, 10] },
@@ -268,7 +262,7 @@ function SegueBrain(C, M, Ear) {
     const from = o.a.low?.length && C.steady(o.a) ? C.groovePrint(o.a, C.downbeatAfter(o.a, Math.max(0, o.aPos - 16 * beatOf(o.a))), 4) : null;
     const n = plan.solo, pos = (k) => o.aPos + (plan.times[k] - o.now) * o.aRate + 0.001, early = Math.round(n / 16) * 4, late = n >= 24 && lineOf(o.a, pos(early), Math.round(n / 2) - early, o.shiftA ?? 0); // the part before the change is the one that counts
     const line = n < 24 ? lineOf(o.a, pos(0), n, o.shiftA ?? 0) : late ? [...Array.from({ length: early }, () => []), ...late] : null;
-    return { ...plan, line, ...(plan.lent && !line && { lent: null }), groove: from ? grooveFor(from, m.luck) : 'backbeat', harmony: harmony(plan, { ...o, shiftB: m.shift ?? 0 }), ...(o.a.ear && plan.synced && { sung: plan.times.map((t) => Math.max(Ear.leadAt(o.a.ear, o.aPos + (t - o.now) * o.aRate, beatOf(o.a)) * +(t < plan.when + plan.dur * 0.8), o.b.ear && t >= plan.bStart ? Ear.leadAt(o.b.ear, plan.bPos + (t - plan.bStart) * plan.bRate, beatOf(o.b)) * +(t > plan.when + plan.dur * 0.2) : 0)) }) };
+    return { ...plan, line, groove: from ? grooveFor(from, m.luck) : 'backbeat', harmony: harmony(plan, { ...o, shiftB: m.shift ?? 0 }), ...(o.a.ear && plan.synced && { sung: plan.times.map((t) => Math.max(Ear.leadAt(o.a.ear, o.aPos + (t - o.now) * o.aRate, beatOf(o.a)) * +(t < plan.when + plan.dur * 0.8), o.b.ear && t >= plan.bStart ? Ear.leadAt(o.b.ear, plan.bPos + (t - plan.bStart) * plan.bRate, beatOf(o.b)) * +(t > plan.when + plan.dur * 0.2) : 0)) }) };
   }
   // Solid drums only: claps and open hats that lean on the song's own beat. The kick comes in where the song's bass is out.
   const DRUMS = {
@@ -305,7 +299,7 @@ function SegueBrain(C, M, Ear) {
   function compose(player, H, T, from, to, gain, luck = 0) {
     const who = PLAYERS[player], out = [], level = (k) => (typeof gain === 'function' ? gain((k - from) / (to - from), k) : gain);
     if (!who?.comp) return out;
-    if (who.comp === 'bass') return bassline(roots(H, from, to), T, from, to, 0.9, 'round', H.find(Boolean)?.tuning);
+    if (who.comp === 'bass') return bassline(roots(H, from, to), T, from, to, 1, 'round', H.find(Boolean)?.tuning, true);
     const beat = (k) => T[k + 1] - T[k], add = (k, s, len, v, cut = 0) => { const h = H[k]; if (!h || k + 1 >= T.length) return; const notes = voicing(h, who.lo); if (notes.length > 1) notes.forEach((n, i) => out.push({ t: T[k] + beat(k) * s / 4 + (cut ? i * cut : 0), len: len * beat(k), sound: player, note: n + (h.tuning ?? 0), gain: v * level(k) / Math.sqrt(notes.length) })); };
     const PUSH = [[[0, 0.6, 1], [3, 0.6, 0.85], [6, 0.7, 0.9], [10, 0.6, 0.85], [13, 0.5, 0.8]], [[0, 0.5, 0.95], [3, 0.4, 0.8], [6, 0.4, 0.85], [9, 0.4, 0.8], [12, 0.8, 0.95]]][luck % 2];
     for (let k = from; k < to && k + 1 < T.length; k++) {
@@ -362,12 +356,13 @@ function SegueBrain(C, M, Ear) {
   }
   // Where there is no song to follow, just the root of every chord, held.
   function roots(H, from, to) { const out = []; let now = null; for (let k = from; k < to; k++) { const h = H[k]; if (!h) { now = null; continue; } if (now && now.root === h.root && k % 4) { now.len += 1; continue; } now = { root: h.root, s: 0, len: 1, note: deep(h.root), v: 0.9 }; out[k] = [now]; } return out; }
-  // Plays a line that is given beat by beat.
-  function bassline(line, T, from, to, gain, kind, tuning = 0) {
+  // Plays a line that is given beat by beat. As a `layer` it goes on top of the song's own bass: the same notes an octave
+  // up, without the deep end, so the song keeps its bass and only gains a colour.
+  function bassline(line, T, from, to, gain, kind, tuning = 0, layer = false) {
     const out = [], soft = softly(kind, to - from);
     for (let k = from; k < to && k + 1 < T.length; k++) for (const x of line?.[k] ?? []) {
       const u = k - from + x.s / 4, beat = T[k + 1] - T[k], open = soft ? Math.min(0.2 + 0.8 * ease3((u + 0.5) / soft), 0.45 + 0.55 * ease3((to - k - x.s / 4) / 2)) : 1;
-      out.push({ t: T[k] + beat * x.s / 4, len: Math.min(x.len * 0.95, to - k - x.s / 4) * beat, sound: 'bass', kind, wob: 2 / beat, open, note: x.note + tuning, gain: x.v * open * gain });
+      out.push({ t: T[k] + beat * x.s / 4, len: Math.min(x.len * 0.95, to - k - x.s / 4) * beat, sound: 'bass', kind, layer, wob: 2 / beat, open, note: x.note + (layer ? 12 : 0) + tuning, gain: x.v * open * gain });
     }
     return out;
   }
@@ -391,9 +386,8 @@ function SegueBrain(C, M, Ear) {
       if (has('perc') || star === 'drums') out.push(...pattern(drums, T, 0, n + 8, (u) => (star === 'drums' ? 0.9 : 0.75) * inOut(u)));
       if (has('drone') && key) out.push({ t: T[0], len: T[n] - T[0], sound: 'drone', gain: 0.5, hz: 55 * 2 ** ((((key.root - 9) % 12) + 12) % 12 / 12) });
       const turn = r?.mid || (star && star !== 'strings') ? Math.round(n / 2) : n;
-      // While a recipe has the old bass out, the band's own bass holds the floor until the new one lands.
-      const gap = Array.from({ length: n }, (_, k) => k).filter((k) => { const h = hands(plan, (k + 0.5) / n); return k >= 4 && h.from.low < (SOFT[m.bass] ? -0.05 : -0.35) && h.to.low < -0.35; });
-      if (gap.length > 3) for (let i = 0, e; i < gap.length; i = e) { e = i + 1; while (gap[e] === gap[e - 1] + 1) e++; out.push(...bassline(plan.line ?? (star === 'bass' ? roots(H, gap[i], gap[e - 1] + 1) : null), T, gap[i], gap[e - 1] + 1, 0.95, m.bass, low), ...pattern('kick', T, gap[i], gap[e - 1] + 1, star === 'drums' ? 0.6 : 0.3)); }
+      // The bass leans on the old song's own line until the basses change hands. The song keeps all of its bass.
+      if (plan.line && (star === 'bass' || m.bassy)) { const half = Math.round(n / 2), first = star === 'bass' ? Math.round(n / 16) * 4 : half - 8; if (first >= 0) out.push(...bassline(plan.line, T, first, half, 0.9, m.bass, low, true)); }
       if (star === 'bass') out.push(...pattern(drums, T, Math.round(n / 8), n, (u) => 0.75 * inOut(u)), ...pattern('claps', T, Math.round(n / 4), Math.round(n * 0.75), 0.6));
       if (who && !PLAYERS[who].own) {
         // Accompany quietly under the singing, louder where there is room, and take the solo before the change.
@@ -418,7 +412,7 @@ function SegueBrain(C, M, Ear) {
     } else if (r?.plain) return [];
     else {
       if (star === 'drums') out.push(...pattern(drums, T, 0, n, 0.9), ...pattern('kick', T, 0, n, 0.5), ...drumFill(T, n, luck, 1));
-      else if (star && who) { out.push(...(PLAYERS[who].own ? [...bassline(plan.line ?? roots(H, 1, n), T, 1, n, 1, m.bass, low), ...pattern('kick', T, 1, n, 0.7), ...pattern(drums, T, 0, n, 0.8)] : [...compose(who, H, T, 0, Math.max(0, n - 4), 0.9, luck), ...riff(who, H, T, Math.max(0, n - 4), n, 1, luck)]), ...fillTo(n, 0.7)); }
+      else if (star && who) { out.push(...(PLAYERS[who].own ? [...bassline(plan.line, T, 1, n, 1, m.bass, low, true), ...pattern(drums, T, 0, n, 0.8)] : [...compose(who, H, T, 0, Math.max(0, n - 4), 0.9, luck), ...riff(who, H, T, Math.max(0, n - 4), n, 1, luck)]), ...fillTo(n, 0.7)); }
       if (has('riser')) { if (r?.drums) out.push(...pattern('roll', T, 0, n, 1)); if (r?.sound) out.push({ t: T[Math.max(0, n - 4)], sound: r.sound, gain: 0.9 }); rise(r?.beats ?? 4); out.push({ t: end, sound: 'impact', gain: 0.8 }, ...boom(H, T, n, 0.85)); }
       if (who && !PLAYERS[who].own && T.length > n + 8 && plan.synced) out.push(...compose(who, H, T, n, n + 8, (u) => 0.7 * (1 - u), luck)); // and they see the new song in
     }
@@ -442,10 +436,10 @@ function SegueBrain(C, M, Ear) {
     if (style === 'wild') for (const x of [...out]) out.push({ at: x.at + 6 * P, beats: 2, kind: 'stutter' });
     const cast = Object.keys(PLAYERS).filter((k) => !PLAYERS[k].own && !lately.slice(-1).includes(k)), pick = (list) => list[Math.floor(rnd() * list.length)];
     const plays = a.ear && tuned; let sat = 0;
-    // The oldest trick on the bass knob: the song's own bass steps out for a while and the band's takes its place.
+    // Once in a while the band's bass doubles the song's own line.
     let lent = 0; if (a.ear && tuned && rnd() < (more ? 0.9 : 0.5)) for (const p of inside) {
       if (lent >= (more ? 2 : 1) || p.bass < 0.45 || p.power < 0.55 || !knows(a, p.at, 16) || !free(p.at, 16, 8) || !lineOf(a, p.at, 16) || rnd() > 0.7) continue;
-      out.push({ at: p.at, beats: 16, kind: 'bass', low: true, bass: pickBass(10 * p.power - 1, out.filter((x) => x.bass).map((x) => x.bass), rnd()) }); lent++;
+      out.push({ at: p.at, beats: 16, kind: 'bass', bass: pickBass(10 * p.power - 1, out.filter((x) => x.bass).map((x) => x.bass), rnd()) }); lent++;
     }
     for (const p of inside) {
       const sung = a.ear ? Ear.leadAt(a.ear, p.at, 16 * P) : 1;
@@ -472,14 +466,14 @@ function SegueBrain(C, M, Ear) {
     const base = a.ear.key && { ...a.ear.key, root: (a.ear.key.root + shift + 12) % 12 };
     const H = T.map((_, k) => { const c = Ear.chordAt(a.ear, x.at + (k + 0.05) * P, shift); return c.sure > 0.45 && inKey(base, c) ? { ...c, avoid: [], key: base ?? { root: c.root, minor: c.minor } } : null; });
     const line = ['bass', 'groove'].includes(x.kind) || x.player === 'bass' ? lineOf(a, x.at, n, shift) : null;
-    if (x.kind === 'comp' && line) return bassline(line, T, 0, n, 0.9, 'round', a.ear.tuning);
-    if (x.kind === 'groove') return [...bassline(line ?? roots(H, 0, n), T, 0, n, 0.65, 'round', a.ear.tuning), ...pattern(drums, T, 0, n, 0.6)].sort((p, q) => p.t - q.t);
-    if (x.kind === 'bass') return bassline(line ?? roots(H, 0, n), T, 0, n, 0.95, x.bass, a.ear.tuning);
+    if (x.kind === 'comp' && line) return bassline(line, T, 0, n, 1, 'round', a.ear.tuning, true);
+    if (x.kind === 'groove') return [...bassline(line ?? roots(H, 0, n), T, 0, n, 0.9, 'round', a.ear.tuning, true), ...pattern(drums, T, 0, n, 0.6)].sort((p, q) => p.t - q.t);
+    if (x.kind === 'bass') return bassline(line, T, 0, n, 0.9, x.bass, a.ear.tuning, true);
     if (x.kind === 'comp') return compose(x.player, H, T, 0, n, 0.9, luck);
     if (x.kind === 'answer') return riff(x.player, H, T, 0, n, 0.8, luck);
     const quiet = (k) => Ear.leadAt(a.ear, x.at + k * P, 4 * P) < 0.4, solo = PLAYERS[x.player]?.solo && n >= 8 && quiet(n - 8) && quiet(n - 4);
     return [...compose(x.player, H, T, 0, n, (u, k) => 0.8 * swell(u) * (quiet(k) ? 1 : 0.75), luck), ...(solo ? riff(x.player, H, T, n - 8, n, 0.75, luck) : []), ...pattern(drums, T, 0, n, (u) => 0.4 * swell(u))].sort((p, q) => p.t - q.t);
   }
-  return { PLAYERS, BASSES, bass, softly, lineOf, hands, sounds, duet, harmony, compose, riff, touchNotes, chant, leave, nextMove, planMove, score, pattern, touches };
+  return { PLAYERS, BASSES, bass, softly, lineOf, bassline, hands, sounds, duet, harmony, compose, riff, touchNotes, chant, leave, nextMove, planMove, score, pattern, touches };
 }
 if (typeof module !== 'undefined') module.exports = (C) => SegueBrain(C, require('./moves.js'), require('./ear.js'));

@@ -96,7 +96,7 @@ const MODES = {
   FX: [['Echo', 'Hold for echo'], ['Reverb', 'Hold for reverb'], ['Flanger', 'Hold for flanger'], ['Gate', 'Hold for a beat gate'], ['Roll 1', 'Hold to repeat one beat'], ['Roll ½', 'Hold to repeat half a beat'], ['Roll ¼', 'Hold to repeat a quarter beat'], ['Roll ⅛', 'Hold to repeat an eighth of a beat']],
   Vinyl: [['Scratch', 'Hold to scratch, on the beat'], ['Chirp', 'Hold for quick chirp scratches'], ['Spin', 'Spin the record back'], ['Brake', 'Slow the record to a stop'], ['Reverse', 'Hold to play backwards'], ['Stutter', 'Hold to repeat a tiny slice'], ['Crush', 'Hold for a crushed, lo-fi sound'], ['Wobble', 'Hold for a wobbling filter']],
   Band: [['Kick', 'Hold for a kick drum on the beat'], ['Tops', 'Hold for claps, shakers and hats'], ['Claps', 'Hold for claps'], ['Roll', 'Hold for a snare roll'], ['Riser', 'Hold to build up'], ['Impact', 'One big hit'], ['Horn', 'Air horn'], ['Siren', 'Siren']],
-  Players: [['Bass', 'Hold for a bass that follows the song. Turn the deck\u2019s Low down first.'], ['Guitar', 'Hold for a strumming guitar'], ['Piano', 'Hold for a piano'], ['Strings', 'Hold for strings'], ['Solo', 'Hold for a guitar solo over the chords'], ['Groove', 'Hold for bass and drums together'], ['Drums', 'Hold for claps and hats that suit the song'], ['Fill', 'A drum fill into the next bar']],
+  Players: [['Bass', 'Hold for a bass that doubles the song\u2019s own line'], ['Guitar', 'Hold for a strumming guitar'], ['Piano', 'Hold for a piano'], ['Strings', 'Hold for strings'], ['Solo', 'Hold for a guitar solo over the chords'], ['Groove', 'Hold for bass and drums together'], ['Drums', 'Hold for claps and hats that suit the song'], ['Fill', 'A drum fill into the next bar']],
   Grid: [['÷ 2', 'Halve the tempo'], ['× 2', 'Double the tempo'], ['Tap', 'Tap along to set the tempo'], ['Bar 1', 'The bar starts here'], ['− 5 ms', 'Move the grid earlier'], ['+ 5 ms', 'Move the grid later'], ['½ beat', 'Move the grid half a beat'], ['Reset', 'Back to the detected grid']],
 };
 const hall = (() => { // reverb tail: decaying stereo noise
@@ -653,7 +653,7 @@ const wanted = () => +$('energy').value || [4, 5, 6, 7, 8, 9, 8, 6][log.length %
 function setAuto(on) { auto = on; $('auto').setAttribute('aria-pressed', on); }
 // Taking over the decks switches Automix off.
 function manual() { band.stop(); if (mix) endMix(false); if (auto) { setAuto(false); say('You have the decks. Automix is off.'); } }
-function grabbed(d, k) { if (k === 'low' && loan?.d === d) { loan = null; band.stop(); } mix?.free.add(d.name + k); if (k === 'tempo' && mix) manual(); }
+function grabbed(d, k) { mix?.free.add(d.name + k); if (k === 'tempo' && mix) manual(); }
 
 function refreshNext() { const m = main(); if (auto && !mix && m && queue.length) { const o = other(m); if (o.auto && o.track !== queue[0]) prepare(o); } }
 async function prepare(d) {
@@ -716,7 +716,7 @@ function beginMix(from, to, soon) {
   to.play(p.bStart, p.bPos); to.entered = p.bPos;
   if (p.kind === 'echo' || MOVES[p.kind]?.type === 'cut') from.stopAt(p.bStart);
   for (const h of p.hand ?? []) from.hand(h.type, h.at, h.len, h.slice); // cut exactly on the drop
-  kinds.push(p.kind); if (m.player) players.push(m.player); lows.push(m.bass); giveBack();
+  kinds.push(p.kind); if (m.player) players.push(m.player); lows.push(m.bass);
   mix = { ...p, from, to, x0: from === A ? 0 : 1, free: new Set(), step: 0, volume: from.ui.c.volume.value };
   if (MOVES[p.kind]?.gate) cutUp(mix, MOVES[p.kind].gate);
   if (p.kind === 'hook') singAlong(mix, hook.clip, from.rate, from.shift).catch(() => {});
@@ -797,14 +797,6 @@ function meet(d, o) {
   if (!d.aim) { const r = C.matchRate(d.track.info.bpm, o.track.info); d.aim = Math.abs(r - 1) < 0.08 ? 1 / Math.sqrt(r) : d.rate; }
   d.ease = false; const e = d.aim - d.rate; if (Math.abs(e) > 0.0004) d.setRate(d.rate + Math.sign(e) * Math.min(Math.abs(e), 0.0008));
 }
-// While the band's bass plays, the song's own bass is turned down, and given back on the beat.
-let loan = null;
-function giveBack() { if (loan) { loan.d.set('low', 0); loan = null; } }
-function lendBass() {
-  if (!loan) return; const { d, voice, from, until, soft } = loan, now = evenTime(), s = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
-  if (!auto || d.voice !== voice || !d.playing || now >= until + 0.1) return giveBack();
-  d.set('low', Brain.bass(1 - Math.min(s((now - from + 0.1) / Math.max(0.25, soft)), s((until + 0.08 - now) / Math.max(0.25, soft / 3)))));
-}
 // Between mixes: a riser into the next drop, or some percussion where the track sounds thin.
 function touchUp(d) {
   if (lastTouch?.voice !== d.voice) lastTouch = { voice: d.voice, list: Brain.touches(d.track.info, d.at(), leaveAt(d), $('style').value, plan?.chance[2] ?? 0.5, { level: $('band').value, lately: players, tuned: d.lock }) };
@@ -814,7 +806,7 @@ function touchUp(d) {
   const now = ctx.currentTime, voice = d.voice, times = Array.from({ length: t.beats + 1 }, (_, k) => now + (t.at + k * P - pos) / d.rate), end = times[t.beats];
   if (t.kind === 'stutter') return d.hand('stutter', times[0], end - times[0], P / d.rate / 4);
   if (t.player) players.push(t.player);
-  if (t.low) { if (d.ui.c.low.value < -0.05) return; lows.push(t.bass); loan = { d, voice, from: times[0], until: end, soft: Brain.softly(t.bass, t.beats) * (times[1] - times[0]) }; }
+  if (t.bass) lows.push(t.bass);
   band.play(Brain.touchNotes(t, times, d.track.info, d.shift, Math.floor(t.at * 7)), { check: () => d.voice === voice, gain: 0.7 });
 }
 
@@ -826,7 +818,7 @@ function tick() {
   }
   band.tick();
   for (const d of decks) if (d.easeAt && ctx.currentTime > d.easeAt) { d.easeAt = 0; if (d.playing && !mix) d.ease = true; }
-  if (mix) driveMix(); else lendBass();
+  if (mix) driveMix();
   if (!auto || mix || preparing) return;
   const d = main();
   if (!d) { // a track ran out before the next one was in

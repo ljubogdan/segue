@@ -49,9 +49,13 @@ test('players stay in the key and on the chord', () => {
   }
   assert.ok(played > 200);
 });
-test('the bass only plays where the songs leave room for it', () => {
+test('the bass doubles the line of the song and never takes its low end away', () => {
   const a = track(124), b = track(124); let played = 0;
-  for (const kind of all) { const { m, p } = mix(kind, a, b); for (const e of Brain.score(p, m, b.key)) if (e.sound === 'bass') { const k = p.times.findLastIndex((t) => t <= e.t + 0.01), h = Brain.hands(p, (k + 0.5) / p.solo); played++; assert.ok(p.thin[k] || (h.to.low < -0.35 && (h.from.low < -0.35 || (e.open < 1 && h.from.low < -0.05))), `${kind}, beat ${k}`); } }
+  for (const kind of [...all, 'bassrun']) {
+    const { m, p } = mix(kind, a, b), before = Brain.hands(p, 0.4).from.low;
+    if (['bass', 'drums'].includes(M[kind]?.star) || kind === 'pianobreak') assert.ok(before > -0.1, `${kind} takes the bass out`);
+    for (const e of Brain.score(p, m, b.key)) if (e.sound === 'bass') { const k = p.times.findLastIndex((t) => t <= e.t + 0.01); played++; assert.ok(p.thin?.[k] || (e.layer && e.note >= 40), `${kind}, beat ${k}`); }
+  }
   assert.ok(played > 20);
 });
 test('soft basses creep in, the others start with a punch', () => {
@@ -65,7 +69,7 @@ test('the bass plays the line of the song, and nothing at all when it is unclear
   const vague = track(124, { walks: false }); assert.equal(Brain.lineOf(vague, 32 * P, 16), null);
   const flat = track(124); flat.ear.low.fill(9); assert.equal(Brain.lineOf(flat, 32 * P, 16), null, 'one note over and over is not a line');
   for (let c = 0.05; c < 1; c += 0.1) assert.ok(!Brain.touches(vague, 0, vague.duration - 20, 'wild', c, { level: 'more' }).some((x) => x.kind === 'bass'));
-  for (const kind of ['blend', 'handoff']) { const { m, p } = mix(kind, vague, vague); assert.ok(!p.lent && !Brain.score(p, m, null).some((e) => e.sound === 'bass')); }
+  for (const kind of ['blend', 'handoff']) { const { m, p } = mix(kind, vague, vague); assert.ok(!Brain.score(p, m, null).some((e) => e.sound === 'bass')); }
 });
 test('fast drums only announce a real drop, and never over a singer', () => {
   const P = 60 / 124, fast = (a, x) => Brain.touchNotes(x, Array.from({ length: x.beats + 1 }, (_, k) => k * P), a, 0, 3).some((e) => /^(tom|snare)/.test(e.sound)), find = (a) => Array.from({ length: 20 }, (_, i) => Brain.touches(a, 0, a.duration - 20, 'club', 0.02 + i / 20.5).filter((x) => fast(a, x)));

@@ -70,9 +70,10 @@ class SegueBand {
   }
   // Six basses. All of them stand on a clean sine, so they stay deep; what lies on top makes the character.
   low(n, at, g, keep, end, hz) {
+    const fit = n.layer ? { round: 0.43, deep: 1, pluck: 1.25, reese: 1.15, acid: 0.95, wobble: 0.95 }[n.kind ?? 'round'] : 1; // on top of a song they all sit about 10 dB below it
     const c = this.ctx, open = 0.35 + 0.65 * (n.open ?? 1), kind = n.kind ?? 'round', top = c.createGain(), f = c.createBiquadFilter(), len = end - at, stop = end + 0.25, v = n.gain, osc = (wave, freq, cents, to) => { const o = c.createOscillator(); if (typeof wave === 'string') o.type = wave; else o.setPeriodicWave(wave); o.frequency.value = freq; o.detune.value = cents; o.connect(to); o.start(at); o.stop(stop); keep(o); return o; };
-    const body = c.createGain(); body.gain.value = { round: 0.42, deep: 0.95, pluck: 0.6, reese: 0.6, acid: 0.62, wobble: 0.62 }[kind]; body.connect(g); f.type = 'lowpass'; f.connect(top).connect(g);
-    const sine = osc('sine', hz, 0, body); top.gain.value = { round: 0.55, deep: 0.16, pluck: 0.42, reese: 0.2, acid: 0.2, wobble: 0.26 }[kind] * open;
+    const body = c.createGain(); body.gain.value = { round: 0.42, deep: 0.95, pluck: 0.6, reese: 0.6, acid: 0.62, wobble: 0.62 }[kind]; f.type = 'lowpass'; let to = g; if (n.layer) { to = c.createBiquadFilter(); to.type = 'highpass'; to.frequency.value = 125; to.connect(g); body.gain.value *= 0.3 * fit; } body.connect(to); f.connect(top).connect(to);
+    const sine = osc('sine', hz, 0, body); top.gain.value = { round: 0.55, deep: 0.16, pluck: 0.42, reese: 0.2, acid: 0.2, wobble: 0.26 }[kind] * open * (n.layer ? 0.8 * fit : 1);
     g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.62 * v, at + Math.min(len * 0.3, { deep: 0.03, reese: 0.07, wobble: 0.04, round: 0.015 }[kind] ?? 0.006)); if (kind === 'pluck') g.gain.setTargetAtTime(0.18 * v, at + 0.03, 0.14); if (kind === 'deep') g.gain.setTargetAtTime(0.2 * v, at + 0.1, Math.max(0.2, len * 0.6)); g.gain.setTargetAtTime(0, Math.max(at + 0.03, end - 0.03), 0.02);
     const sweep = (from, high, to, up, down) => { f.frequency.setValueAtTime(from * open, at); f.frequency.linearRampToValueAtTime(high * open, at + up); f.frequency.setTargetAtTime(to * open, at + up, down); }; // it opens up as it comes in
     if (kind === 'round') { sweep(700, 900, 380, 0.01, 0.08); osc(this.waves.low, hz, 0, f); }
