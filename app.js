@@ -326,7 +326,7 @@ class Deck {
 
   async load(track) {
     const token = ++this.token;
-    this.padsOff(); this.stop(); const before = this.track; this.track = track; this.own = null; this.buffer = null; if (before && before !== track) release(before); this.loop = null; this.ease = false; this.pos = 0; this.loading = true;
+    this.padsOff(); this.stop(); const before = this.track; this.track = track; this.buffer = null; if (before && before !== track) release(before); this.loop = null; this.ease = false; this.pos = 0; this.loading = true;
     this.label();
     let buffer;
     try { await ready; await hydrate(track); buffer = await decode(track); } finally { if (token === this.token) this.loading = false; }
@@ -673,11 +673,11 @@ function move(d = main(), soon = false) {
   const o = d && other(d), a = d?.track?.info;
   if (!a || !d.buffer) return null;
   const b = o.buffer && !o.playing && o.track?.info?.onset ? C.entry(o.track.info, enter()) : null;
-  const key = [d.voice && d.track.title, d.entered, b && o.track.title, a.bpm, b?.bpm, d.rate.toFixed(2), d.lock, o.lock, $('maxplay').value, $('beats').value, enter(), $('energy').value, $('style').value, $('band').value, d.own, kinds.length, wish, soon].join('|');
+  const key = [d.voice && d.track.title, d.entered, b && o.track.title, a.bpm, b?.bpm, d.rate.toFixed(2), d.lock, o.lock, $('maxplay').value, $('beats').value, enter(), $('energy').value, $('style').value, $('band').value, kinds.length, wish, soon].join('|');
   if (plan?.key === key && plan.a === a) return plan;
   const chance = plan?.a === a && plan.to === (b && o.track) ? plan.chance : [Math.random(), Math.random(), Math.random()];
   const base = { entered: d.entered, aRate: d.rate, energy: wanted(), maxPlay: maxPlay(), beats: beats(), chance };
-  const m = b ? Brain.nextMove({ ...base, a: tuned(d), b, lock: d.lock && o.lock, levelA: d.track.level, levelB: o.track.level, style: $('style').value, band: $('band').value, lately: players, lows, own: d.own, recent: kinds, now: soon, wish }) : { kind: null, leave: Brain.leave(a, { ...base, level: d.track.level, wiggle: chance[0] * 2 - 1, beats: beats() ?? 32 }).at };
+  const m = b ? Brain.nextMove({ ...base, a: tuned(d), b, lock: d.lock && o.lock, levelA: d.track.level, levelB: o.track.level, style: $('style').value, band: $('band').value, lately: players, lows, recent: kinds, now: soon, wish }) : { kind: null, leave: Brain.leave(a, { ...base, level: d.track.level, wiggle: chance[0] * 2 - 1, beats: beats() ?? 32 }).at };
   return (plan = { ...m, key, a, to: b && o.track, chance });
 }
 const leaveAt = (d) => move(d)?.leave ?? Infinity;
@@ -801,21 +801,21 @@ function meet(d, o) {
 let loan = null;
 function giveBack() { if (loan) { loan.d.set('low', 0); loan = null; } }
 function lendBass() {
-  if (!loan) return; const { d, voice, from, until, soft } = loan, now = evenTime(), s = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  if (!loan) return; const { d, voice, from, until } = loan, now = evenTime(), s = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
   if (!auto || d.voice !== voice || !d.playing || now >= until + 0.1) return giveBack();
-  d.set('low', Brain.bass(1 - Math.min(s((now - from + 0.1) / Math.max(0.25, soft)), s((until + 0.08 - now) / Math.max(0.5, soft * 0.67)))));
+  d.set('low', -Math.min(s((now - from + 0.1) / 0.25), s((until + 0.08 - now) / 0.25)));
 }
 // Between mixes: a riser into the next drop, or some percussion where the track sounds thin.
 function touchUp(d) {
-  if (lastTouch?.voice !== d.voice) lastTouch = { voice: d.voice, list: Brain.touches(d.track.info, d.at(), leaveAt(d), $('style').value, plan?.chance[2] ?? 0.5, { level: $('band').value, lately: players, lows, own: d.own, tuned: d.lock }) };
+  if (lastTouch?.voice !== d.voice) lastTouch = { voice: d.voice, list: Brain.touches(d.track.info, d.at(), leaveAt(d), $('style').value, plan?.chance[2] ?? 0.5, { level: $('band').value, lately: players, tuned: d.lock }) };
   const t = lastTouch.list[0], pos = d.at(), P = d.bpm ? 60 / d.track.info.bpm : 0;
   if (!t || !P || pos < t.at - 0.4) return;
   lastTouch.list.shift(); if (pos > t.at + 0.05) return;
   const now = ctx.currentTime, voice = d.voice, times = Array.from({ length: t.beats + 1 }, (_, k) => now + (t.at + k * P - pos) / d.rate), end = times[t.beats];
   if (t.kind === 'stutter') return d.hand('stutter', times[0], end - times[0], P / d.rate / 4);
   if (t.player) players.push(t.player);
-  if (t.low) { if (d.ui.c.low.value < -0.05) return; if (d.own !== t.bass) lows.push(d.own = t.bass); loan = { d, voice, from: times[0], until: end, soft: Brain.softly(t.bass, t.beats) * (times[1] - times[0]) }; }
-  band.play(Brain.touchNotes(t, times, d.track.info, d.shift, t.low ? Math.floor(d.track.info.duration * 7) : Math.floor(t.at * 7)), { check: () => d.voice === voice, gain: 0.7 });
+  if (t.low) { if (d.ui.c.low.value < -0.05) return; lows.push(t.bass); loan = { d, voice, from: times[0], until: end }; }
+  band.play(Brain.touchNotes(t, times, d.track.info, d.shift, Math.floor(t.at * 7)), { check: () => d.voice === voice, gain: 0.7 });
 }
 
 let ticks = 0, lastEnded = null;
