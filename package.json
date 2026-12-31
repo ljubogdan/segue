@@ -1,0 +1,7 @@
+{
+  "name": "segue",
+  "version": "0.1.0",
+  "description": "Auto DJ and two-deck mixer that runs in the browser",
+  "private": true,
+  "scripts": { "test": "node --test" }
+}

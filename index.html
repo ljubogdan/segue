@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Segue</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <h1>Segue</h1>
+  <button id="auto" aria-pressed="false">Automix</button>
+  <button id="mixnow" disabled title="Start the transition at the next bar (M)">Mix now</button>
+  <div id="status" role="status"></div>
+  <label>Transition <select id="beats"><option value="16">16 beats</option><option value="32" selected>32 beats</option><option value="64">64 beats</option></select></label>
+  <label>Play time <select id="maxplay"><option value="0">Full track</option><option value="150">2:30</option><option value="90">1:30</option><option value="45">0:45</option></select></label>
+  <label>Energy <select id="energy"><option value="3">Chill</option><option value="6" selected>Groove</option><option value="9">Peak</option></select></label>
+</header>
+<canvas id="waves" aria-label="Scrolling waveforms. Click to jump."></canvas>
+<main>
+  <section id="mixer" aria-label="Mixer">
+    <div class="eq a"></div>
+    <div class="faders"></div>
+    <div class="eq b"></div>
+    <div class="xf"><span class="a">A</span><input id="xf" type="range" min="0" max="1" step="0.001" value="0" aria-label="Crossfader"><span class="b">B</span></div>
+  </section>
+</main>
+<section id="library" aria-label="Library">
+  <nav>
+    <button data-view="all" aria-pressed="true">Collection <span></span></button>
+    <button data-view="queue" aria-pressed="false">Queue <span></span></button>
+    <button data-view="history" aria-pressed="false">History <span></span></button>
+    <hr>
+    <button id="addfiles">Import files</button>
+    <button id="addfolder">Import folder</button>
+    <button id="adddemo">Add demo tracks</button>
+  </nav>
+  <div id="browser">
+    <div class="find"><input id="find" type="search" placeholder="Search" aria-label="Search tracks"><span id="progress"></span></div>
+    <div class="scroll">
+      <table><thead><tr></tr></thead><tbody id="list"></tbody></table>
+      <p id="empty"></p>
+    </div>
+  </div>
+  <input id="files" type="file" accept="audio/*,.flac,.opus,.m4a" multiple hidden>
+  <input id="folder" type="file" webkitdirectory hidden>
+</section>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
