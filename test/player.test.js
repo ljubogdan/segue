@@ -96,9 +96,24 @@ test('hands on the record: every trick sounds, stays clean and lets the track ru
 });
 
 test('moving the key changes pitch and nothing else', () => {
-  for (const n of [-2, -1, 1, 2]) for (const rate of [1, 0.96, 1.05]) for (const hz of [110, 440]) {
+  for (const n of [-1, 1]) for (const rate of [1, 0.96, 1.05]) for (const hz of [110, 440]) {
     const { out, v } = run(tone(hz, 9), 5, { rate, shift: 2 ** (n / 12) }), want = hz * 2 ** (n / 12);
     assert.ok(Math.abs(freq(out, 1, 4) / want - 1) < 0.008, `${n} semitones at ${rate}: ${freq(out, 1, 4).toFixed(1)} instead of ${want.toFixed(1)}`);
-    assert.ok(Math.abs(v.pos - out.length * rate) < 1 && Math.abs(v.head - v.pos) < 0.02 * SR, `off by ${(v.head - v.pos) / SR}`);
+    assert.ok(Math.abs(v.pos - out.length * rate) < 1 && Math.abs(v.head - v.pos) < 0.03 * SR, `off by ${(v.head - v.pos) / SR}`);
   }
+});
+
+test('a moved key is spliced rarely enough to stay smooth', () => {
+  for (const [rate, n] of [[1, 1], [1, -1], [1.03, 1], [0.97, -1], [1.04, 0]]) {
+    global.currentFrame = 0; const p = new Player(), x = tone(196, 12), h = tone(311, 12)[0]; for (let i = 0; i < h.length; i++) x[0][i] += h[i];
+    p.port.onmessage({ data: { load: x } }); p.port.onmessage({ data: { play: { id: 1, start: 0, pos: 0, rate, loop: null, lock: true, shift: 2 ** (n / 12) } } });
+    let splices = 0, was = 0; for (let k = 0; k < 8 * SR / 128; k++) { p.process(null, [[new Float32Array(128), new Float32Array(128)]]); if (p.now.fade > was) splices++; was = p.now.fade; global.currentFrame += 128; }
+    assert.ok(splices / 8 < 5, `${splices / 8} splices a second at ${rate}, ${n}`);
+  }
+});
+test('copying audio out never holds up a block', () => {
+  global.currentFrame = 0; const n = SR * 40, x = [new Float32Array(n), new Float32Array(n)], p = new Player(), got = []; for (let i = 0; i < n; i += 1000) x[0][i] = i; p.port.postMessage = (m) => m.cut && got.push(m);
+  p.port.onmessage({ data: { load: x } }); p.port.onmessage({ data: { cut: [SR, SR * 30] } });
+  for (let k = 0; k < 400 && !got.at(-1)?.last; k++) { p.process(null, [[new Float32Array(128), new Float32Array(128)]]); global.currentFrame += 128; }
+  assert.ok(got.every((m) => m.cut[0].length <= 8192)); assert.equal(got.reduce((s, m) => s + m.cut[0].length, 0), SR * 29); assert.equal(got[0].cut[0][900], x[0][SR + 900]);
 });

@@ -35,7 +35,7 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
   - *Beat chop*: cutting between both tracks on the beat.
   - *Echo*, *backspin*, *stutter*, *scratch* and *slam*: quick ways out, straight into the drop.
 - **A band**: drums, hand percussion, risers, impacts and a low drone in the key of the track, made in code and locked to the beat. *Style* sets how much of it you hear: Smooth, Club or Wild.
-- **Smooth joints**: the two grooves are compared and locked accent to accent, keys are matched by moving a track up to two semitones, tempos meet half way before the mix, voices trade places instead of singing over each other, loudness is evened out, and live drummers are followed beat by beat.
+- **Smooth joints**: the two grooves are compared and locked accent to accent, keys are matched by moving a track by a semitone, tempos meet half way before the mix, voices trade places instead of singing over each other, loudness is evened out, and live drummers are followed beat by beat.
 
 ## What you can do by hand
 

@@ -332,7 +332,7 @@ function DJCore() {
   // Moving a track by a semitone or so can make two keys fit. Returns the smallest move that helps.
   function tune(a, b) {
     if (!a || !b) return { shift: 0, clash: 1.5 };
-    return [0, 1, -1, 2, -2].map((n) => ({ shift: n, clash: keyClash(a, 1, { ...b, root: (b.root + n + 12) % 12 }, 1) })).sort((x, y) => Math.max(1, x.clash) + Math.abs(x.shift) * 0.45 - Math.max(1, y.clash) - Math.abs(y.shift) * 0.45)[0];
+    return [0, 1, -1].map((n) => ({ shift: n, clash: keyClash(a, 1, { ...b, root: (b.root + n + 12) % 12 }, 1) })).sort((x, y) => Math.max(1, x.clash) + Math.abs(x.shift) * 0.45 - Math.max(1, y.clash) - Math.abs(y.shift) * 0.45)[0];
   }
 
   // Next track by tempo, key and wanted energy, skipping recent ones.

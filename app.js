@@ -131,7 +131,7 @@ class Deck {
     ready.then(() => {
       this.node = new AudioWorkletNode(ctx, 'segue', { numberOfInputs: 0, outputChannelCount: [2] });
       this.node.connect(this.trim);
-      this.node.port.onmessage = ({ data }) => { if (data.cut) return this.onCut?.(data.cut); if (data.ended && data.ended === this.voice) this.ended(); };
+      this.node.port.onmessage = ({ data }) => { if (data.cut) { this.pieces.push(data.cut); if (data.last) { const all = this.pieces, n = all.reduce((s, p) => s + p[0].length, 0); this.pieces = []; this.onCut?.([0, 1].map((c) => { const x = new Float32Array(n); let o = 0; for (const p of all) { x.set(p[c], o); o += p[c].length; } return x; })); } return; } if (data.ended && data.ended === this.voice) this.ended(); };
     }, () => say('This browser can’t run the audio engine. Try a current version of Chrome.', true));
     this.build();
   }
@@ -228,7 +228,7 @@ class Deck {
   padUp(i) { if (this.mode === 'FX') this.fx(i, false); else if (this.mode === 'Vinyl') this.touch(i, false); else if (this.mode === 'Band') this.jam(i, false); }
   padsOff() { for (const i of [...this.touched]) this.touch(i, false); for (const i of [...(this.held ?? [])]) this.fx(i, false); for (const i of [...this.jams.keys()]) this.jam(i, false); }
   // A copy of the audio between two positions, for the voice.
-  slice(from, to) { const sr = ctx.sampleRate; return new Promise((ok) => { this.onCut = ok; this.node.port.postMessage({ cut: [Math.round(from * sr), Math.round(to * sr)] }); }); }
+  slice(from, to) { const sr = ctx.sampleRate; return new Promise((ok) => { this.pieces = []; this.onCut = ok; this.node.port.postMessage({ cut: [Math.round(from * sr), Math.round(to * sr)] }); }); }
   // A hand on the record. The track keeps its place underneath.
   hand(type, at, len, slice = 0.1) { const sr = ctx.sampleRate; this.node.port.postMessage({ hand: { type, at: Math.round(at * sr), len: Math.round(len * sr), slice: Math.round(slice * sr) } }); }
   touch(i, on) {

@@ -11,7 +11,8 @@ function SeguePlayer() {
       this.time = start; // the moment this.pos belongs to
       this.fadeIn = soft ? ms(5) : ms(1); this.age = 0;
       this.head = Math.round(pos); this.old = 0; this.fade = 0; this.next = 0;
-      this.xf = ms(10); this.win = ms(20); this.reach = ms(9);
+      // A moved key needs far more splices, so it gets longer stretches in between and softer joints.
+      const moved = shift !== 1; this.xf = ms(moved ? 16 : 10); this.win = ms(20); this.reach = ms(moved ? 20 : 9);
     }
     index(i) {
       const l = this.loop;
@@ -111,7 +112,7 @@ function SeguePlayer() {
   return class extends AudioWorkletProcessor {
     constructor() {
       super();
-      this.voices = []; this.hand = null; this.now = null; this.rates = []; this.ch = null; this.last = -1; this.repeats = this.skips = 0;
+      this.voices = []; this.hand = null; this.cut = null; this.now = null; this.rates = []; this.ch = null; this.last = -1; this.repeats = this.skips = 0;
       this.port.onmessage = ({ data: m }) => {
         const v = this.now;
         if (m.load) { this.ch = m.load; }
@@ -128,7 +129,7 @@ function SeguePlayer() {
         }
         if (m.letgo && this.hand) { const t = Math.max(currentFrame, this.hand.at) + ms(4); this.hand.end = Math.min(this.hand.end, t); if (v?.away) v.away[1] = Math.min(v.away[1], t); }
         if (m.stop !== undefined && v) v.stop = Math.max(currentFrame, m.stop);
-        if (m.cut && this.ch) { const parts = this.ch.map((c) => c.slice(Math.max(0, m.cut[0]), m.cut[1])); this.port.postMessage({ cut: parts }, parts.map((c) => c.buffer)); }
+        if (m.cut && this.ch) this.cut = { ch: this.ch, at: Math.max(0, m.cut[0]), end: Math.min(m.cut[1], this.ch[0].length) };
         if (m.ask) this.asked = true; // answered after the next block, once pending commands are in
       };
     }
@@ -146,6 +147,8 @@ function SeguePlayer() {
       this.voices = this.voices.filter((v) => { const alive = v.render(out, currentFrame, n); if (!alive && v === this.now) this.port.postMessage({ ended: v.id }); return alive; });
       if (this.hand && this.now) this.hand.end = Math.min(this.hand.end, this.now.stop + ms(3)); // it stops when the track does
       if (this.hand && !this.hand.render(out, currentFrame, n)) this.hand = null;
+      // Copies go out in small pieces: a long one would take more time than a block lasts and be heard as a gap.
+      if (this.cut) { const { ch, at, end } = this.cut, to = Math.min(end, at + 8192), piece = ch.map((c) => c.slice(at, to)); this.cut.at = to; const last = to >= end; if (last) this.cut = null; this.port.postMessage({ cut: piece, last }, piece.map((c) => c.buffer)); }
       if (this.asked) { this.asked = false; const v = this.now; this.port.postMessage({ frame: v?.time ?? currentFrame, pos: v?.pos, head: v?.head, repeats: this.repeats, skips: this.skips }); }
       return true;
     }
