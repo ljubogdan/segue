@@ -1,6 +1,6 @@
 // Beat analysis, mix planning and demo tracks. No browser APIs, so it also runs in a worker and in tests.
 function DJCore() {
-  const RATE = 11025, HOP = 64, FPS = RATE / HOP;
+  const RATE = 11025, HOP = 64, FPS = RATE / HOP, SMOOTH = 3, FLOOR = 2.5;
 
   function mono(channels) {
     if (channels.length < 2) return channels[0];
@@ -30,10 +30,17 @@ function DJCore() {
     if (loud < 1e-4 || n < fps * 8) return out;
 
     // Onsets: sudden rises in level, weighted towards the bass.
+    // A long low note wobbles inside such short windows and would look like a string of hits, so the bass is
+    // averaged over a few of them, and everything else is measured without it.
+    const bass = new Float32Array(n), rest = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let s = 0; for (let j = Math.max(0, i - SMOOTH + 1); j <= i; j++) s += low[j] * low[j]; bass[i] = Math.sqrt(s / SMOOTH); rest[i] = Math.sqrt(Math.max(0, full[i] * full[i] - low[i] * low[i])); }
     for (let i = 2; i < n; i++) {
       const d = (v) => Math.max(0, Math.log1p(20 * v[i] / loud) - Math.log1p(20 * v[i - 2] / loud));
-      onset[i] = d(low) + 0.4 * d(full);
+      onset[i] = d(bass) + 0.4 * d(rest);
     }
+    // Pads and held notes ripple all the time. Only what stands out from its surroundings counts as a hit.
+    const sumTo = new Float64Array(n + 1), half = Math.round(fps * 0.5); for (let i = 0; i < n; i++) sumTo[i + 1] = sumTo[i] + onset[i];
+    for (let i = 0; i < n; i++) { const from = Math.max(0, i - half), to = Math.min(n, i + half); onset[i] = Math.max(0, onset[i] - FLOOR * (sumTo[to] - sumTo[from]) / (to - from)); }
     let mean = 0; for (const v of onset) mean += v / n;
     const c = Float32Array.from(onset, (v) => v - mean);
 
@@ -43,7 +50,7 @@ function DJCore() {
     let best = -Infinity, coarse = 120;
     for (let q = 70; q <= 180; q += 0.25) {
       const l = fps * 60 / q, w = Math.exp(-0.5 * (Math.log2(q / 122) / 0.55) ** 2);
-      const s = (at(l) + at(2 * l) + at(4 * l)) * w;
+      const v = [at(l), at(2 * l), at(4 * l)], s = (v[0] + v[1] + v[2] + 3 * Math.min(...v)) * w; // must hold on every beat, not only on every fourth
       if (s > best) { best = s; coarse = q; }
     }
     out.bpm = refine(out, coarse, 1.5);
@@ -51,7 +58,7 @@ function DJCore() {
     // The beat sits where kicks and snares land. Basslines and hats don't get a say.
     const rise = (v) => { const r = new Float32Array(n); for (let i = 2; i < n; i++) r[i] = Math.max(0, v[i] - v[i - 2]); return r; };
     const top = (v) => Float32Array.from(v).sort()[Math.floor(n * 0.985)] || 1e-9;
-    const lo = rise(low), hi = rise(high), kick = top(lo), snare = Math.max(top(hi), kick * 0.5);
+    const lo = rise(bass), hi = rise(high), kick = top(lo), snare = Math.max(top(hi), kick * 0.5);
     const hits = lo.map((v, i) => Math.min(1, v / kick) + 1.3 * Math.min(1, hi[i] / snare));
     const rough = fold({ ...out, onset: hits }, 0, out.duration).phase, g = fold(out, 0, out.duration, rough, 0.1);
     out.anchor = g.phase; out.confidence = g.contrast; out.drifts = drifts(out);
@@ -76,7 +83,7 @@ function DJCore() {
 
   // Bars, phrases, drop and outro on the current beat grid. Pass keepDown to trust the downbeat already set.
   function layout(t, keepDown = false) {
-    t.phrase = 0; t.drop = t.in = t.best = t.start; t.outro = t.out = t.end;
+    t.parts = []; t.phrase = 0; t.drop = t.in = t.best = t.start; t.outro = t.out = t.end;
     if (!steady(t)) return t;
     const P = 60 / t.bpm, n = t.full.length, beats = Math.floor((t.duration - t.anchor) / P);
     const e = (v, i) => { let s = 0; const from = Math.round((t.anchor + i * P) * t.fps), to = Math.min(n, from + Math.round(P * t.fps)); for (let j = Math.max(0, from); j < to; j++) s += v[j]; return s / (P * t.fps) / 63.75; };
@@ -160,6 +167,11 @@ function DJCore() {
     const top = [0, 1, 2].map((k) => Math.max(1e-9, ...phrases.map((p) => p.v[k]))), power = (p) => p.v.reduce((s, v, k) => s + v / top[k], 0), peak = Math.max(...phrases.map(power));
     t.best = Math.max(t.in, phrases.find((p) => power(p) > peak * 0.95)?.at ?? t.in);
     if (t.drop < t.in) t.drop = t.in;
+    // The whole track in 16-beat steps: how full it sounds and how much bass there is, from 0 to 1.
+    const raw = [];
+    for (let i = t.down + t.phrase * 4 - 32; i + 8 <= beats; i += 16) { const at = t.anchor + i * P; if (at > t.in - P && at < t.out - 4 * P) raw.push({ at, v: [avg(L, i, i + 16), avg(M, i, i + 16), avg(H, i, i + 16)] }); }
+    const most = [0, 1, 2].map((k) => Math.max(1e-9, ...raw.map((p) => p.v[k]))), sum = (p) => p.v.reduce((s, v, k) => s + v / most[k], 0), full = Math.max(1e-9, ...raw.map(sum));
+    t.parts = raw.map((p) => ({ at: p.at, power: sum(p) / full, bass: p.v[0] / most[0] }));
     t.outro = Math.min(t.outro, t.out);
   }
 

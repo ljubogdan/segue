@@ -46,11 +46,12 @@ function SeguePlayer() {
     render(out, frame, n) {
       const locked = this.lock && Math.abs(this.rate - 1) > 1e-5, whole = this.lock;
       const fo = ms(5);
-      for (let i = Math.max(0, this.start - frame); i < n; i++) {
+      for (let i = Math.max(0, this.time - frame); i < n; i++) { // never the same moment twice, even if asked
         if (locked && !this.fade && --this.next <= 0) { this.next = 256; this.hop(); }
         const t = frame + i;
         let g = this.age < this.fadeIn ? this.age / this.fadeIn : 1;
         if (t >= this.stop) { g *= 1 - (t - this.stop) / fo; if (t >= this.stop + fo) return false; }
+        if (this.away) { const [a, b] = this.away, f = ms(3); if (t >= b + f) this.away = null; else if (t >= a) g *= t < a + f ? 1 - (t - a) / f : t < b ? 0 : (t - b) / f; }
         this.age++;
         for (let c = 0; c < 2; c++) {
           let v;
@@ -69,25 +70,71 @@ function SeguePlayer() {
     }
   }
 
+  // Hands on the record. The real voice keeps running silently underneath, so when the hand lets go
+  // the track is exactly where it would have been.
+  class Hand {
+    constructor(ch, { type, at, len, slice }, pos, rate) {
+      this.read = new Voice(ch, { id: 0, start: at, pos, rate: 1, loop: null, lock: false }); this.len = ch[0].length;
+      Object.assign(this, { type, at, end: at + len, span: len, slice, from: pos, pos, rate, time: at });
+    }
+    // Speed of the record under the hand, and how loud it is. u runs from 0 to 1.
+    speed(u) {
+      if (this.type === 'brake') return this.rate * (1 - u) ** 1.4;
+      if (this.type === 'spin') return u < 0.08 ? this.rate * (1 - u * 75) : -5 * (1 - (u - 0.08) / 0.92) ** 1.2;
+      if (this.type === 'reverse') return -this.rate;
+      const x = (this.time - this.at) / this.slice; // scratches: forward and back, once per slice
+      if (this.type === 'scratch') return 2.6 * Math.cos(2 * Math.PI * x);
+      if (this.type === 'chirp') return x % 1 < 0.5 ? 2.2 * Math.sin(2 * Math.PI * (x % 1)) + 0.4 : -1.7;
+      return this.rate; // stutter
+    }
+    loud(u) {
+      const x = ((this.time - this.at) / this.slice) % 1;
+      if (this.type === 'brake' || this.type === 'spin') return Math.min(1, (1 - u) * 5);
+      if (this.type === 'chirp') return x < 0.5 ? Math.min(1, (0.5 - x) * 12) : Math.min(1, (x - 0.5) * 6) * 0.7;
+      return 1;
+    }
+    render(out, frame, n) {
+      const f = ms(3);
+      for (let i = Math.max(0, this.time - frame); i < n; i++) {
+        this.time = frame + i; if (this.time >= this.end) return false;
+        const u = (this.time - this.at) / this.span, done = this.time - this.at, edge = this.type === 'stutter' ? done % this.slice : done;
+        const p = this.type === 'stutter' ? this.from + edge * this.rate : this.pos, near = this.type === 'stutter' ? Math.min(edge, this.slice - edge) : Math.min(done, this.end - this.time);
+        const g = this.loud(u) * Math.min(1, near / f);
+        if (p >= 1 && p < this.len - 3) for (let c = 0; c < 2; c++) out[c][i] += g * this.read.cubic(c, p);
+        this.pos += this.speed(u);
+      }
+      this.time = Math.max(this.time, frame + n);
+      return true;
+    }
+  }
+
   return class extends AudioWorkletProcessor {
     constructor() {
       super();
-      this.voices = []; this.now = null; this.rates = []; this.ch = null;
+      this.voices = []; this.hand = null; this.now = null; this.rates = []; this.ch = null; this.last = -1; this.repeats = this.skips = 0;
       this.port.onmessage = ({ data: m }) => {
         const v = this.now;
         if (m.load) { this.ch = m.load; }
         if (m.play) {
           const p = m.play, live = v && this.voices.includes(v);
           if (live) v.stop = Math.min(v.stop, p.start);
+          this.hand = null;
           this.now = new Voice(this.ch, p, live); this.voices.push(this.now); this.rates = [];
         }
         if (m.rate) this.rates.push(m.rate);
+        if (m.hand && v && this.voices.includes(v)) {
+          const h = { ...m.hand, at: Math.max(m.hand.at, currentFrame) }; h.len -= h.at - m.hand.at;
+          if (h.len > 0) { let pos = v.pos + (h.at - v.time) * v.rate; if (v.loop && pos >= v.loop.to) pos = v.loop.from + (pos - v.loop.from) % (v.loop.to - v.loop.from); this.hand = new Hand(this.ch, h, pos, v.rate); v.away = [h.at, h.at + h.len]; }
+        }
+        if (m.letgo && this.hand) { const t = Math.max(currentFrame, this.hand.at) + ms(4); this.hand.end = Math.min(this.hand.end, t); if (v?.away) v.away[1] = Math.min(v.away[1], t); }
         if (m.stop !== undefined && v) v.stop = Math.max(currentFrame, m.stop);
         if (m.ask) this.asked = true; // answered after the next block, once pending commands are in
       };
     }
     process(_, [out]) {
       const n = out[0].length;
+      if (this.last >= 0 && currentFrame !== this.last + n) currentFrame > this.last ? this.skips++ : this.repeats++;
+      this.last = currentFrame;
       // A busy computer can skip blocks. Move on as if they had played, or the decks would drift apart.
       // The same goes for commands that arrive late.
       for (const v of this.voices) { const gap = currentFrame - v.time; if (gap > 0) { v.pos += gap * v.rate; v.head += Math.round(gap * v.rate); v.fade = 0; v.time = currentFrame; } }
@@ -96,7 +143,9 @@ function SeguePlayer() {
         if (v) { v.pos += (rate - v.rate) * (v.time - Math.max(at, v.start)); v.rate = rate; }
       }
       this.voices = this.voices.filter((v) => { const alive = v.render(out, currentFrame, n); if (!alive && v === this.now) this.port.postMessage({ ended: v.id }); return alive; });
-      if (this.asked) { this.asked = false; const v = this.now; this.port.postMessage({ frame: v?.time ?? currentFrame, pos: v?.pos, head: v?.head }); }
+      if (this.hand && this.now) this.hand.end = Math.min(this.hand.end, this.now.stop + ms(3)); // it stops when the track does
+      if (this.hand && !this.hand.render(out, currentFrame, n)) this.hand = null;
+      if (this.asked) { this.asked = false; const v = this.now; this.port.postMessage({ frame: v?.time ?? currentFrame, pos: v?.pos, head: v?.head, repeats: this.repeats, skips: this.skips }); }
       return true;
     }
   };

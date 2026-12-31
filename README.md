@@ -22,18 +22,26 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 - **Beat matching** by tempo, beat, bar and 32-beat phrase.
 - **Drops on time**: when a track has a clear drop, it lands as the old track leaves.
 - **No dead weight**: talking, film scenes and long ambient intros are skipped, at both ends of a track. *Start at* decides whether the next track comes in at its beginning, its first beat or its best part.
-- **Three transitions**, chosen to suit the pair:
-  - *Blend*: a long mix with a bass swap, when the keys work together.
-  - *Filter*: a shorter mix that filters the old track out, when the keys clash.
-  - *Echo*: the old track echoes out and the new one comes in on its drop, when the tempos are too far apart. Every fifth blend also becomes an echo.
+- **Its own sense of time**: a track stays while it burns and leaves where the energy falls, not after a fixed number of seconds. The top bar says what comes next, when and why.
+- **Tricks**, picked to suit the pair and never the same one three times in a row:
+  - *Blend*: a long mix with a bass swap.
+  - *Filter*: the old track leaves through a filter, for keys that clash.
+  - *Double drop*: both drops land on the same beat.
+  - *Hook*: the last words of the old track loop over the beat of the new one.
+  - *Loop*: a loop gets shorter and shorter, then the new track drops.
+  - *Drum bridge*: drums carry the floor from one tempo to another, for tracks too far apart to match.
+  - *Echo* and *backspin*: a quick way out, straight into the drop.
+- **A band**: drums, hand percussion, risers, impacts and a low drone in the key of the track, made in code and locked to the beat. *Style* sets how much of it you hear: Clean, Club or Wild.
 
 ## What you can do by hand
 
 - **Mixer**: three-band EQ, filter, volume and crossfader.
 - **Decks**: tempo with key lock, beat sync, loops, beat jump and nudge.
-- **Pads**, in three modes:
+- **Pads**, in five modes:
   - *Cues*: eight hot cues that land on the beat.
   - *FX*: hold for echo, reverb, flanger, gate or loop rolls. After a roll the track carries on where it would have been.
+  - *Vinyl*: scratch, chirp, backspin, brake, reverse, stutter, crush and wobble. The track keeps its place underneath.
+  - *Band*: play the drums, risers, air horn and siren yourself.
   - *Grid*: fix a wrong beat grid by halving, doubling, tapping or shifting it.
 - **Headphones**: listen to a deck before you bring it in, through a second audio output or a split cable.
 - **Record** the mix to a file, and save the tracklist from History.
@@ -63,7 +71,7 @@ Shift-click a hot cue to clear it. Double-click a knob or fader to reset it.
 
 ## Development
 
-Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, `alac.js` the Apple Lossless decoder, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
+Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, `alac.js` the Apple Lossless decoder, `brain.js` the DJ's decisions, `band.js` the added instruments, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
 
 ```bash
 npm test

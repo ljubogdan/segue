@@ -1,0 +1,133 @@
+// The DJ's judgement: when to leave a track, which trick to use, and what the band plays over it.
+// Pure decisions, no sound. Times are seconds; positions are seconds into a track.
+function SegueBrain(C) {
+  const beatOf = (t, rate = 1) => 60 / (t.bpm * rate);
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const partBefore = (t, at) => t.parts.filter((p) => p.at < at - 0.1).at(-1);
+  const partAt = (t, at) => t.parts.find((p) => Math.abs(p.at - at) < 0.1);
+  const lift = (t, at) => { const p = partAt(t, at), q = partBefore(t, at); return p && q ? p.power - q.power : 0; };
+
+  // How long a track gets: stay while it burns, leave when the energy falls, never in the middle of a build-up.
+  function leave(a, { entered = a.in, aRate = 1, level = 5, energy = 5, wiggle = 0, maxPlay = null, beats = 32 }) {
+    const last = C.mixOut(a, beats, Infinity, entered);
+    if (maxPlay !== null) return { at: C.mixOut(a, beats, maxPlay, entered), why: maxPlay === Infinity ? 'the track is ending' : 'its time is up' };
+    const ideal = clamp(95 + 8 * (level - 5) + 6 * (energy - 5) + 18 * wiggle, 60, 180);
+    let best = null;
+    (a.parts ?? []).forEach((p, i) => {
+      const sec = (p.at - entered) / aRate, before = a.parts[i - 1];
+      if (!before || sec < 40 || p.at > last + 0.1) return;
+      const fall = before.power - p.power, peak = a.parts.some((q) => q.at >= entered - 1 && q.at < p.at && q.power > 0.9);
+      const score = (fall > 0 ? 2.2 : 3.4) * fall + (peak ? 0.4 : 0) + (before.power < 0.6 ? -0.5 : 0) + (i % 2 === 0 ? 0.2 : 0) - 1.5 * ((sec - ideal) / ideal) ** 2;
+      if (!best || score > best.score) best = { at: p.at, score, exact: true, why: fall > 0.12 ? 'the energy drops there' : 'it has had its moment' };
+    });
+    return best && best.at <= last + 0.1 ? best : { at: Math.min(last, Math.max(entered + 40 * aRate, Math.min(last, entered + 170 * aRate))), why: 'the track is ending' };
+  }
+
+  // Two drops at once: only when tempo and key agree and both tracks really have one.
+  function doubleDrop(a, b, { entered, aRate, rate, clash }) {
+    if (clash > 1 || !C.steady(b) || b.drop - 16 * beatOf(b) < b.start - 0.05 || lift(b, b.drop) < 0.15) return null;
+    return (a.parts ?? []).find((p) => { const sec = (p.at - entered) / aRate; return sec > 45 && sec < 200 && p.power > 0.85 && lift(a, p.at) > 0.25 && p.at + 20 * beatOf(a) < a.out; })?.at ?? null;
+  }
+
+  // What to do next. `chance` holds a few random numbers, so the same question always gets the same answer.
+  function nextMove({ a, b, entered, aRate = 1, lock = true, levelA = 5, levelB = 5, energy = 5, style = 'club', recent = [], maxPlay = null, beats = null, chance = [0.5, 0.5, 0.5], now = false, wish = null }) {
+    const out = leave(a, { entered, aRate, level: levelA, energy, wiggle: chance[0] * 2 - 1, maxPlay, beats: beats ?? 32 });
+    const both = C.steady(a) && C.steady(b), rate = both ? C.matchRate(a.bpm * aRate, b) : 1, synced = both && Math.abs(rate - 1) <= 0.08;
+    const clash = C.keyClash(a.key, lock ? 1 : aRate, b.key, lock ? 1 : rate), real = both && lift(b, b.drop) > 0.12;
+    const drop = synced && !now ? doubleDrop(a, b, { entered, aRate, rate, clash }) : null, wild = style === 'wild' ? 0.6 : 0, tidy = style === 'clean';
+    const options = !both ? { echo: 1 } : synced
+      ? { blend: clash <= 1.5 ? 2.2 : 0.2, filter: clash > 1.5 ? 2 : 1, echo: 0.9 + wild, ...(!tidy && { loop: 1.3 + (energy >= 6 ? 0.5 : 0) + wild, spin: 0.7 + wild }), ...(!tidy && lock && clash <= 1.5 && { hook: 1.7 + wild }), ...(!tidy && drop !== null && { double: 3 + wild }) }
+      : { echo: 1.2, ...(!tidy && { loop: 1.3 + wild, spin: 1.1 + wild, ...(Math.abs(Math.log2(rate)) < 0.8 && { bridge: 2.4 }) }) };
+    for (const k in options) options[k] -= (recent.at(-1) === k ? 1.2 : 0) + (recent.at(-2) === k ? 0.6 : 0) + (recent.at(-3) === k ? 0.3 : 0);
+    Object.keys(options).forEach((k, i) => { options[k] += 0.5 * ((chance[1] * 7.13 + i * 0.618) % 1); });
+    let kind = Object.entries(options).sort((x, y) => y[1] - x[1])[0][0];
+    if (wish && (wish === 'echo' || options[wish] !== undefined || (both && (synced ? wish !== 'bridge' : ['loop', 'bridge', 'spin'].includes(wish)) && wish !== 'double'))) kind = wish;
+    const count = beats ?? (energy >= 8 ? 16 : levelA < 4 && levelB < 4 ? 64 : 32);
+    // Who plays along. A little goes a long way, so a clean blend often stays clean.
+    const band = [];
+    if (!tidy) {
+      if (['blend', 'filter', 'hook'].includes(kind) && (style === 'wild' || chance[2] < 0.6)) band.push('tops', ...(chance[2] < 0.3 ? ['perc'] : []));
+      if (kind === 'blend' && clash === 0 && b.key && chance[1] > 0.6) band.push('drone');
+      if (real || kind !== 'blend') band.push('riser', 'impact');
+    }
+    // Echoes and loops need something worth repeating, so they grab the last bar before the energy falls.
+    const early = out.exact && ['echo', 'loop', 'spin'].includes(kind) ? 4 * beatOf(a) : 0;
+    return { kind, chance: chance[0], exact: !!out.exact, leave: kind === 'double' ? drop - 16 * beatOf(a) : out.at - early, why: kind === 'double' ? 'both drops land together' : out.why, drop, count, band, clash, synced };
+  }
+
+  // Turns a decision into exact times.
+  function planMove(m, { a, aPos, aRate, b, now, lock }) {
+    const simple = (style) => C.planMix({ a, aPos, aRate, b, now, from: Math.max(aPos, m.leave), beats: m.count, phrase: !m.now && !m.exact, lock, style });
+    if (['blend', 'filter', 'echo'].includes(m.kind)) return withBeats(simple(m.kind), a, aRate);
+    const beat = beatOf(a, aRate), P = beatOf(a), p = C.downbeatAfter(a, Math.max(aPos + 0.25 * aRate, m.leave)), when = now + (p - aPos) / aRate;
+    const rate = C.matchRate(a.bpm * aRate, b), synced = Math.abs(rate - 1) <= 0.08, land = clamp(b.drop, 0, b.duration * 0.8);
+    if (m.kind === 'double') {
+      const bPos = b.drop - 16 * beatOf(b);
+      if (!synced || Math.abs(p - m.leave) > P || bPos < 0) return withBeats(simple(), a, aRate); // missed it
+      return withBeats({ kind: 'double', when, dur: 32 * beat, bStart: when, bPos, bRate: rate, synced }, a, aRate);
+    }
+    if (p + 4 * P > a.duration) return withBeats(simple('echo'), a, aRate);
+    // Backspin: two more beats, then the record flies backwards and the new track slams in.
+    if (m.kind === 'spin') return withBeats({ kind: 'spin', when, dur: 4 * beat, bStart: when + 4 * beat, bPos: land, bRate: synced ? rate : 1, synced, hand: [{ type: m.chance > 0.35 ? 'spin' : 'brake', at: when + 2 * beat, len: 2 * beat }] }, a, aRate);
+    // Hook: the last words of the old track go round and round over the beat of the new one.
+    if (m.kind === 'hook') {
+      const r = C.planMix({ a, aPos, aRate, b, now, from: Math.max(aPos, m.leave), beats: 32, phrase: false, lock, style: 'blend' }), q = aPos + (r.when - now) * aRate;
+      if (r.kind !== 'blend' || q < 8 * P || r.bPos + 34 * beat * r.bRate > b.duration) return withBeats(r, a, aRate);
+      return withBeats({ ...r, kind: 'hook', dur: 32 * beat, loop: { from: q - 8 * P, P, steps: [[0, 8], [16, 4], [24, 2], [28, 1]] } }, a, aRate);
+    }
+    if (m.kind === 'loop') return withBeats({ kind: 'loop', when, dur: 16 * beat, bStart: when + 16 * beat, bPos: land, bRate: synced ? rate : 1, synced, loop: { from: p, P, steps: [[0, 4], [8, 2], [12, 1], [14, 0.5]] } }, a, aRate);
+    // Drum bridge: 8 beats at the old tempo, 16 gliding to the new one, then the new track lands.
+    const from = a.bpm * aRate, to = [1, 2, 0.5].map((k) => b.bpm * k).sort((x, y) => Math.abs(Math.log(x / from)) - Math.abs(Math.log(y / from)))[0], times = [when];
+    for (let k = 1; k <= 48; k++) { const u = clamp((k - 1 - 8) / 15, 0, 1); times.push(times[k - 1] + 60 / (from * (to / from) ** u)); }
+    return { kind: 'bridge', when, dur: times[24] - when, bStart: times[24], bPos: land, bRate: 1, synced: false, times, solo: 24, hold: times[40] - times[24] };
+  }
+  function withBeats(plan, a, aRate) {
+    const beat = C.steady(a) ? beatOf(a, aRate) : 0.5, n = Math.round(plan.dur / beat);
+    return { ...plan, times: Array.from({ length: n + 9 }, (_, k) => plan.when + k * beat), solo: n, hold: plan.synced ? 8 * beat : 0 };
+  }
+
+  // The band's part, note by note: { t, sound, gain } and, for held sounds, a length.
+  const PERC = [[0, 'low', 0.9], [3, 'high', 0.7], [6, 'high', 0.85], [8, 'low', 0.7], [10, 'slap', 0.5], [11, 'high', 0.7], [14, 'low', 0.8], [15, 'slap', 0.45]];
+  function pattern(name, times, from, to, gain) {
+    const out = [], step = (k, s) => times[k] + (times[k + 1] - times[k]) * s / 4;
+    for (let k = from; k < to && k + 1 < times.length; k++) {
+      const g = typeof gain === 'function' ? gain((k - from) / (to - from)) : gain, hit = (s, sound, v) => out.push({ t: step(k, s), sound, gain: v * g });
+      if (name === 'tops') { [0.55, 0.3, 0.45, 0.3].forEach((v, s) => hit(s, 'shaker', v)); hit(2, 'hat', 0.6); }
+      if (name === 'claps' && k % 2) hit(0, 'clap', 0.8);
+      if (name === 'kick') hit(0, 'kick', 1);
+      if (name === 'perc') for (const [at, sound, v] of PERC) if (Math.floor(at / 4) === ((k % 4) + 4) % 4) hit(at % 4, sound, v);
+      if (name === 'roll') { const late = (k - from) / (to - from) >= 0.5; for (let s = 0; s < 4; s += late ? 1 : 2) hit(s, 'snare', 0.35 + 0.65 * (k - from + s / 4) / (to - from)); }
+    }
+    return out;
+  }
+  function score(plan, m, key) {
+    const T = plan.times, n = plan.solo, has = (x) => m.band.includes(x), out = [], end = T[n], rise = (beats) => { const k = Math.max(0, n - beats); if (n - k >= 2) out.push({ t: T[k], len: end - T[k], sound: 'riser', gain: 0.8 }); };
+    const inOut = (u) => Math.min(1, u * 4, (1 - u) * 4 + 0.15);
+    if (plan.kind === 'blend' || plan.kind === 'filter') {
+      if (has('tops')) out.push(...pattern('tops', T, 0, n + 8, inOut));
+      if (has('perc')) out.push(...pattern('perc', T, 0, n + 8, (u) => 0.8 * inOut(u)));
+      if (has('drone') && key) out.push({ t: T[0], len: T[n] - T[0], sound: 'drone', gain: 0.5, hz: 55 * 2 ** ((((key.root - 9) % 12) + 12) % 12 / 12) });
+      if (has('riser')) { rise(8); out.push({ t: end, sound: 'impact', gain: 0.8 }); }
+    } else if (plan.kind === 'loop') { out.push(...pattern('roll', T, Math.max(0, n - 8), n, 0.8)); rise(16); out.push({ t: end, sound: 'impact', gain: 1 }); }
+    else if (plan.kind === 'double') { out.push({ t: T[0], len: T[16] - T[0], sound: 'riser', gain: 0.9 }, { t: T[16], sound: 'impact', gain: 1 }); }
+    else if (plan.kind === 'bridge') {
+      out.push(...pattern('perc', T, 0, 40, (u) => Math.min(1, u * 8, (1 - u) * 2.5)), ...pattern('tops', T, 4, 40, (u) => Math.min(1, u * 6, (1 - u) * 2.5)), ...pattern('kick', T, 6, 24, 1), ...pattern('claps', T, 8, 24, 0.9), ...pattern('roll', T, 20, 24, 0.7));
+      rise(8); out.push({ t: end, sound: 'impact', gain: 1 });
+    } else if (plan.kind === 'hook') { if (has('tops')) out.push(...pattern('tops', T, 8, n, inOut)); out.push(...pattern('roll', T, n - 4, n, 0.6)); rise(8); out.push({ t: end, sound: 'impact', gain: 0.9 }); }
+    else if (has('riser')) { rise(4); out.push({ t: end, sound: 'impact', gain: 0.8 }); }
+    return out.filter((e) => Number.isFinite(e.t)).sort((x, y) => x.t - y.t);
+  }
+
+  // Small touches while a track plays on its own: a riser into its drops, light percussion where it sounds thin.
+  function touches(a, entered, until, style, chance = 0.5) {
+    if (style === 'clean' || !C.steady(a)) return [];
+    const P = beatOf(a), out = [], inside = (a.parts ?? []).filter((p) => p.at > entered + 12 * P && p.at < until - 8 * P);
+    for (const p of inside) if (lift(a, p.at) > 0.25 && p.power > 0.8) out.push({ at: p.at - 8 * P, beats: 8, kind: 'lift' });
+    if (style === 'wild') for (const x of [...out]) out.push({ at: x.at + 6 * P, beats: 2, kind: 'stutter' });
+    const thin = inside.filter((p) => p.bass > 0.6 && p.power > 0.5 && p.power < 0.85 && !out.some((x) => x.at < p.at + 16 * P && x.at + 8 * P > p.at));
+    if (thin.length && (style === 'wild' || chance < 0.5)) out.push({ at: thin[Math.floor(chance * thin.length)].at, beats: 16, kind: 'tops' });
+    return out.sort((x, y) => x.at - y.at);
+  }
+  return { leave, nextMove, planMove, score, pattern, touches };
+}
+if (typeof module !== 'undefined') module.exports = SegueBrain;

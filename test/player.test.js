@@ -74,3 +74,23 @@ test('a deck that misses some audio under load stays on time', () => {
   assert.ok(Math.abs(p.now.pos - ((turn - 64) * 1.04 + (currentFrame - turn) * 0.97)) < 0.5, `off by ${p.now.pos - ((turn - 64) * 1.04 + (currentFrame - turn) * 0.97)}`);
   assert.ok(Math.abs(p.now.head - p.now.pos) < 0.012 * SR);
 });
+
+test('a block that is asked for twice does not push the deck ahead', () => {
+  global.currentFrame = 0;
+  const x = tone(200, 20), p = new Player(), send = (data) => p.port.onmessage({ data }), once = () => p.process(null, [[new Float32Array(128), new Float32Array(128)]]);
+  send({ load: x }); send({ play: { id: 1, start: 30, pos: 500, rate: 1, loop: null, lock: true } });
+  for (let i = 0; i < 60; i++) { once(); if (i % 7 === 0) once(); if (i % 20 === 9) { currentFrame -= 256; once(); currentFrame += 256; } currentFrame += 128; }
+  assert.equal(p.now.pos, 500 + currentFrame - 30);
+});
+
+test('hands on the record: every trick sounds, stays clean and lets the track run on', () => {
+  for (const type of ['brake', 'spin', 'scratch', 'chirp', 'reverse', 'stutter']) {
+    const x = tone(300, 10), at = SR, len = SR * 0.8, { out, v } = run(x, 3, { pos: SR }, [{ when: SR / 2, msg: { hand: { type, at, len, slice: SR / 8 } } }]);
+    assert.ok(Math.abs(v.pos - (SR + out.length)) < 1, type + ' moved the track');
+    const rms = (a, b) => Math.sqrt(out.subarray(a, b).reduce((s, q) => s + q * q, 0) / (b - a));
+    assert.ok(rms(at + 2000, at + len / 2) > 0.05, type + ' is silent'); assert.ok(out.every((q) => Math.abs(q) < 1.2), type + ' is too loud');
+    for (let i = at + len + 400; i < out.length; i += 111) assert.equal(out[i], x[0][SR + i], type + ' did not let go');
+  }
+  const { out } = run(tone(300, 10), 2, {}, [{ when: 1000, msg: { hand: { type: 'reverse', at: 2000, len: SR * 9, slice: 1 } } }, { when: SR, msg: { letgo: true } }]);
+  assert.ok(Math.abs(out[SR * 1.5] - 0.5 * Math.sin(2 * Math.PI * 300 * 1.5)) < 1e-4, 'let go early');
+});

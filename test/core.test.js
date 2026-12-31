@@ -170,3 +170,28 @@ test('the best part is the full-on section', () => {
   for (const from of [32, 56]) { const o = Math.round(from * bar * C.RATE); for (let i = 0; i < more.length && o + i < x.length; i++) x[o + i] += more[i] + (i < 16 * bar * C.RATE ? 0.15 * Math.sin(i * 0.25) : 0); }
   assert.ok(Math.abs(C.analyze(x).best / bar - 32) < 0.1, `bar ${C.analyze(x).best / bar}`);
 });
+
+test('long bass notes do not hide the beat', () => {
+  for (const [bpm, hz] of [[98, 41.4], [126, 41.4], [140, 48], [88, 55], [120, 36]]) {
+    const x = groove(bpm, { k: 'x...', h: '..x.' }, { bars: 40 }); for (let i = 0; i < x.length; i++) x[i] += 0.3 * Math.sin(2 * Math.PI * hz * i / C.RATE) * (Math.floor(i / C.RATE / (960 / bpm)) % 2);
+    const t = C.analyze(x); assert.ok([1, 2, 0.5].some((k) => Math.abs(t.bpm * k / bpm - 1) < 0.002), `${bpm} with ${hz} Hz: ${t.bpm.toFixed(2)}`);
+  }
+});
+test('the grid sits on the sound itself', () => {
+  for (const bpm of [90, 124, 150]) { const t = C.analyze(groove(bpm, { k: 'x...', s: '....x.......x...', h: '..x.' })), e = ((C.beatNear(t, 30).time - 0.2 + 30 / bpm) % (60 / bpm)) - 30 / bpm; assert.ok(Math.abs(e) < 0.006, `${bpm}: ${(e * 1000).toFixed(1)} ms`); }
+});
+
+test('tempo holds across the whole range', () => {
+  const rows = [{ k: 'x...', s: '....x.......x...', h: '..x.', b: '..x...x...x...x.' }, { k: 'x.......x.x.....', s: '....x.......x...', h: 'x.' }, { k: 'x...', h: '..x.', b: 'x..x..x.' }], wrong = [];
+  for (let bpm = 78; bpm <= 160; bpm += 4) rows.forEach((r, i) => { const t = C.analyze(groove(bpm + 0.37, r, { bars: 28 })); if (![1, 2, 0.5].some((k) => Math.abs(t.bpm * k / (bpm + 0.37) - 1) < 0.003)) wrong.push(`${bpm + 0.37} groove ${i}: ${t.bpm.toFixed(1)}`); });
+  assert.deepEqual(wrong, []);
+});
+
+test('steady tones and pads do not hide the beat', () => {
+  const wrong = [];
+  for (const bpm of [84, 98, 126, 130, 145]) for (const [a, b, c, d] of [[41, 83, 103, 684], [44, 90, 105, 970], [55, 110, 165, 440]]) {
+    const P = 60 / bpm, n = Math.round(C.RATE * 128 * P), x = Float32Array.from({ length: n }, (_, i) => { const t = i / C.RATE, u = t % P, on = Math.floor(t / P / 16) % 4; return 0.55 * Math.sin(330 * u) * Math.exp(-u * 13) + 0.1 * on * Math.sin(6.283 * a * t) + 0.06 * on * Math.sin(6.283 * b * t) + 0.04 * Math.sin(6.283 * c * t) + 0.06 * on * (Math.sin(6.283 * d * t) + Math.sin(6.283 * d * 1.42 * t)); }), t = C.analyze(x);
+    if (![1, 2, 0.5].some((k) => Math.abs(t.bpm * k / bpm - 1) < 0.003)) wrong.push(`${bpm} over ${a} Hz: ${t.bpm.toFixed(1)}`);
+  }
+  assert.deepEqual(wrong, []);
+});
