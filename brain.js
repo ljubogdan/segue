@@ -142,7 +142,7 @@ function SegueBrain(C, M, Ear) {
     // Echoes and loops need something worth repeating, so they grab the last bar before the energy falls.
     if (kind === 'wash' && a.full?.length) for (let q = out.at; q > Math.max(entered + 30, out.at - 14); q -= 0.5) if (Math.min(C.loudAt(a, q, 1.5), C.loudAt(a, q + 1.5, 1.5), C.loudAt(a, q + 3, 1.5)) > 0.55) { out.at = q; break; }
     const early = out.exact && ['echo', 'loop', 'wash', ...CUTS].includes(kind) && C.steady(a) ? (M[kind]?.beats ?? 4) * beatOf(a) : 0;
-    return { kind, chance: chance[0], exact: !!out.exact, leave: kind === 'double' ? drop - 16 * beatOf(a) : out.at - early, why: kind === 'double' ? 'both drops land together' : out.why, drop, count, band, player, bass: M[kind]?.bass ?? pickBass(heat, lows, (chance[0] * 5.7 + chance[2] * 2.3) % 1), bassy: walks && level !== 'off' && !tidy && !M[kind]?.star && (level === 'more' || (chance[0] * 9.13 + chance[1] * 3.3) % 1 < (rough ? 0.45 : 0.3)), luck: Math.floor(chance[2] * 1e6), quietBand: level === 'off', clash, shift: fit.shift, synced };
+    return { kind, chance: chance[0], exact: !!out.exact, leave: kind === 'double' ? drop - 16 * beatOf(a) : out.at - early, why: kind === 'double' ? 'both drops land together' : out.why, drop, count, band, player, real, bass: M[kind]?.bass ?? pickBass(heat, lows, (chance[0] * 5.7 + chance[2] * 2.3) % 1), bassy: walks && level !== 'off' && !tidy && !M[kind]?.star && (level === 'more' || (chance[0] * 9.13 + chance[1] * 3.3) % 1 < (rough ? 0.45 : 0.3)), luck: Math.floor(chance[2] * 1e6), quietBand: level === 'off', clash, shift: fit.shift, synced };
   }
 
   // Listens ahead: the quietest moment while one track hands over to the other.
@@ -297,6 +297,7 @@ function SegueBrain(C, M, Ear) {
   const FILLS = [[[0, 'snare', 0.6], [2, 'snare', 0.7], [4, 'tom3', 0.8], [5, 'tom3', 0.6], [6, 'tom2', 0.85], [7, 'tom1', 0.95]], [[0, 'tom3', 0.8], [1, 'tom3', 0.55], [2, 'tom2', 0.8], [3, 'tom2', 0.6], [4, 'tom1', 0.9], [5, 'snare', 0.6], [6, 'snare', 0.8], [7, 'snare', 0.95]]];
   function drumFill(times, to, luck, gain = 0.8) { return to < 2 ? [] : FILLS[luck % FILLS.length].map(([s, sound, v]) => { const k = to - 2 + (s >> 2); return { t: times[k] + (times[k + 1] - times[k]) * (s % 4) / 4, sound, gain: v * gain }; }); }
 
+  // A fill announces something. Without a real drop behind it, or on top of a singer, it is just noise.
   const dice = (seed) => { let x = (seed * 2654435761) >>> 0 || 1; return () => ((x = (Math.imul(x, 48271) + 11) >>> 0) / 4294967296); };
   // The notes of a chord inside one hand position, without those that rub.
   const voicing = (h, lo) => [0, h.minor ? 3 : 4, 7].map((d) => (h.root + d) % 12).filter((p) => !h.avoid?.some((q) => (p - q + 12) % 12 === 1 || (q - p + 12) % 12 === 1)).map((p) => lo + (((p - lo) % 12) + 12) % 12).sort((x, y) => x - y);
@@ -383,7 +384,7 @@ function SegueBrain(C, M, Ear) {
     if (m.quietBand) return [];
     if (plan.kind === 'wash') return m.band.includes('riser') ? [{ t: plan.when, len: plan.bStart - plan.when, sound: 'riser', gain: 0.7 }, { t: plan.bStart, sound: 'impact', gain: 0.9 }] : [];
     const T = plan.times, n = plan.solo, has = (x) => m.band.includes(x), out = [], end = T[n], rise = (beats) => { const k = Math.max(0, n - beats); if (n - k >= 2) out.push({ t: T[k], len: end - T[k], sound: 'riser', gain: 0.8 }); };
-    const inOut = (u) => Math.min(1, u * 4, (1 - u) * 4 + 0.15), r = M[plan.kind], H = plan.harmony ?? [], low = H.find(Boolean)?.tuning ?? 0, drums = plan.groove ?? 'backbeat', luck = m.luck ?? 0, busy = (k) => plan.sung?.[k] ?? 0, who = H.some(Boolean) ? m.player : null, star = r?.star;
+    const inOut = (u) => Math.min(1, u * 4, (1 - u) * 4 + 0.15), r = M[plan.kind], H = plan.harmony ?? [], low = H.find(Boolean)?.tuning ?? 0, drums = plan.groove ?? 'backbeat', luck = m.luck ?? 0, busy = (k) => plan.sung?.[k] ?? 0, fillTo = (k, gain) => (star === 'drums' || (m.real && Math.max(busy(k - 2), busy(k - 1)) < 0.5) ? drumFill(T, k, luck, gain) : []), who = H.some(Boolean) ? m.player : null, star = r?.star;
     const calm = (from, to) => { let s = 0; for (let k = from; k < to; k++) s += busy(k) > 0.5; return s <= (to - from) * 0.25; }; // room for a solo
     if (plan.kind === 'blend' || plan.kind === 'filter' || FADES.includes(plan.kind)) {
       if (has('tops')) out.push(...pattern('tops', T, 0, n + 8, inOut));
@@ -405,8 +406,8 @@ function SegueBrain(C, M, Ear) {
       // The build-up leads to the new track's drop: at the end, or in the middle for the fades that swap there.
       if (r?.drums) out.push(...pattern('kick', T, Math.round(n / 8), Math.round(n / 2), 0.8), ...pattern('claps', T, 0, Math.round(n * 0.75), 0.8), ...pattern(drums, T, 0, n, inOut));
       if (star === 'drums') out.push(...drumFill(T, Math.round(n / 2), luck, 1));
-      if (has('riser') && !r?.mid) { rise(8); if (luck % 2) out.push(...drumFill(T, n, luck)); out.push({ t: end, sound: 'impact', gain: 0.8 }, ...boom(H, T, n, 0.7)); }
-      else if (has('riser')) { const k = plan.kind === 'hook' ? n : Math.round(n / 2), from = Math.max(0, k - 8); if (k - from >= 2) out.push({ t: T[from], len: T[k] - T[from], sound: 'riser', gain: 0.9 }, ...(luck % 2 || star === 'drums' ? drumFill(T, k, luck) : pattern('roll', T, k - 2, k, 0.6)), ...pattern('claps', T, k, Math.min(n, k + 8), 0.6)); out.push({ t: T[k], sound: 'impact', gain: 0.9 }, ...boom(H, T, k)); }
+      if (has('riser') && !r?.mid) { rise(8); if (luck % 2) out.push(...fillTo(n)); out.push({ t: end, sound: 'impact', gain: 0.8 }, ...boom(H, T, n, 0.7)); }
+      else if (has('riser')) { const k = plan.kind === 'hook' ? n : Math.round(n / 2), from = Math.max(0, k - 8); if (k - from >= 2) out.push({ t: T[from], len: T[k] - T[from], sound: 'riser', gain: 0.9 }, ...(luck % 2 || star === 'drums' ? fillTo(k) : m.real ? pattern('roll', T, k - 2, k, 0.5) : []), ...pattern('claps', T, k, Math.min(n, k + 8), 0.6)); out.push({ t: T[k], sound: 'impact', gain: 0.9 }, ...boom(H, T, k)); }
     } else if (plan.kind === 'loop') { out.push(...pattern('kick', T, 0, n - 2, 0.9), ...pattern('claps', T, 0, n - 2, 0.8), ...pattern('tops', T, 0, n, 0.9), ...pattern('roll', T, Math.max(0, n - 8), n, 0.8)); rise(16); /* never a naked loop */ out.push({ t: end, sound: 'impact', gain: 1 }); }
     else if (plan.kind === 'double') { out.push({ t: T[0], len: T[16] - T[0], sound: 'riser', gain: 0.9 }, { t: T[16], sound: 'impact', gain: 1 }); }
     else if (plan.kind === 'bridge') {
@@ -417,7 +418,7 @@ function SegueBrain(C, M, Ear) {
     } else if (r?.plain) return [];
     else {
       if (star === 'drums') out.push(...pattern(drums, T, 0, n, 0.9), ...pattern('kick', T, 0, n, 0.5), ...drumFill(T, n, luck, 1));
-      else if (star && who) { out.push(...(PLAYERS[who].own ? [...bassline(plan.line ?? roots(H, 1, n), T, 1, n, 1, m.bass, low), ...pattern('kick', T, 1, n, 0.7), ...pattern(drums, T, 0, n, 0.8)] : [...compose(who, H, T, 0, Math.max(0, n - 4), 0.9, luck), ...riff(who, H, T, Math.max(0, n - 4), n, 1, luck)]), ...drumFill(T, n, luck, 0.7)); }
+      else if (star && who) { out.push(...(PLAYERS[who].own ? [...bassline(plan.line ?? roots(H, 1, n), T, 1, n, 1, m.bass, low), ...pattern('kick', T, 1, n, 0.7), ...pattern(drums, T, 0, n, 0.8)] : [...compose(who, H, T, 0, Math.max(0, n - 4), 0.9, luck), ...riff(who, H, T, Math.max(0, n - 4), n, 1, luck)]), ...fillTo(n, 0.7)); }
       if (has('riser')) { if (r?.drums) out.push(...pattern('roll', T, 0, n, 1)); if (r?.sound) out.push({ t: T[Math.max(0, n - 4)], sound: r.sound, gain: 0.9 }); rise(r?.beats ?? 4); out.push({ t: end, sound: 'impact', gain: 0.8 }, ...boom(H, T, n, 0.85)); }
       if (who && !PLAYERS[who].own && T.length > n + 8 && plan.synced) out.push(...compose(who, H, T, n, n + 8, (u) => 0.7 * (1 - u), luck)); // and they see the new song in
     }
@@ -436,7 +437,8 @@ function SegueBrain(C, M, Ear) {
     if (style === 'clean' || level === 'off' || !C.steady(a)) return [];
     const P = beatOf(a), out = [], rnd = dice(Math.floor(chance * 1e6) + 3), more = level === 'more' || style === 'wild', inside = (a.parts ?? []).filter((p) => p.at > entered + 12 * P && p.at < until - 12 * P);
     const free = (at, beats, room = 4) => !out.some((x) => x.at < at + (beats + room) * P && x.at + (x.beats + room) * P > at);
-    for (const p of inside) if (lift(a, p.at) > 0.25 && p.power > 0.8) out.push({ at: p.at - 8 * P, beats: 8, kind: 'lift' });
+    let fills = 0; const quiet = (at) => !a.ear || Ear.leadAt(a.ear, at - 2 * P, 2 * P) < 0.5;
+    for (const p of inside) if (lift(a, p.at) > 0.25 && p.power > 0.8) out.push({ at: p.at - 8 * P, beats: 8, kind: 'lift', fill: !fills && quiet(p.at) && !!(fills = 1) });
     if (style === 'wild') for (const x of [...out]) out.push({ at: x.at + 6 * P, beats: 2, kind: 'stutter' });
     const cast = Object.keys(PLAYERS).filter((k) => !PLAYERS[k].own && !lately.slice(-1).includes(k)), pick = (list) => list[Math.floor(rnd() * list.length)];
     const plays = a.ear && tuned; let sat = 0;
@@ -447,7 +449,7 @@ function SegueBrain(C, M, Ear) {
     }
     for (const p of inside) {
       const sung = a.ear ? Ear.leadAt(a.ear, p.at, 16 * P) : 1;
-      if (Math.abs(lift(a, p.at)) > 0.08 && rnd() < 0.6 && free(p.at - 2 * P, 2, 0)) out.push({ at: p.at - 2 * P, beats: 2, kind: 'fill' });
+      if (!fills && lift(a, p.at) > 0.2 && p.power > 0.75 && quiet(p.at) && rnd() < 0.6 && free(p.at - 2 * P, 2, 0)) fills = out.push({ at: p.at - 2 * P, beats: 2, kind: 'fill' });
       if (!free(p.at, 16)) continue;
       if (plays && sat < (more ? 3 : 1) && sung < (level === 'more' ? 0.85 : 0.62) && p.power < (more ? 1.01 : 0.97) && knows(a, p.at, 16) && rnd() < (more ? 0.7 : 0.35)) { const player = pick(cast.filter((k) => PLAYERS[k].comp)); if (player) { out.push({ at: p.at, beats: 16, kind: 'sit in', player }); sat++; } continue; }
       if (p.bass > 0.6 && p.power > 0.45 && p.power < 0.97 && rnd() < (more ? 0.85 : 0.6)) out.push({ at: p.at, beats: 16, kind: 'drums' });
@@ -462,7 +464,7 @@ function SegueBrain(C, M, Ear) {
   // Turns one of those moments into notes. `times` holds the beats, one more than there are.
   function touchNotes(x, times, a, shift = 0, luck = 0) {
     const n = x.beats, T = [...times, 2 * times[n] - times[n - 1]], end = T[n], P = beatOf(a), swell = (u) => Math.min(1, u * n / 3 + 0.4, (1 - u) * n / 3 + 0.1);
-    if (x.kind === 'lift') return [{ t: T[0], len: end - T[0], sound: 'riser', gain: 0.5 }, ...drumFill(T, n, luck, 0.6), { t: end, sound: 'impact', gain: 0.5 }].sort((p, q) => p.t - q.t);
+    if (x.kind === 'lift') return [{ t: T[0], len: end - T[0], sound: 'riser', gain: 0.5 }, ...(x.fill ? drumFill(T, n, luck, 0.6) : []), { t: end, sound: 'impact', gain: 0.5 }].sort((p, q) => p.t - q.t);
     if (x.kind === 'fill') return drumFill(T, n, luck, 0.65);
     const drums = a.low?.length ? grooveFor(C.groovePrint(a, x.at, 4), luck) : 'backbeat';
     if (x.kind === 'drums') return [...pattern(drums, T, 0, n, (u) => 0.75 * swell(u)), ...pattern('tops', T, 0, n, (u) => 0.5 * swell(u))].sort((p, q) => p.t - q.t);

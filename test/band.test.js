@@ -67,6 +67,11 @@ test('the bass plays the line of the song, and nothing at all when it is unclear
   for (let c = 0.05; c < 1; c += 0.1) assert.ok(!Brain.touches(vague, 0, vague.duration - 20, 'wild', c, { level: 'more' }).some((x) => x.kind === 'bass'));
   for (const kind of ['blend', 'handoff']) { const { m, p } = mix(kind, vague, vague); assert.ok(!p.lent && !Brain.score(p, m, null).some((e) => e.sound === 'bass')); }
 });
+test('fast drums only announce a real drop, and never over a singer', () => {
+  const P = 60 / 124, fast = (a, x) => Brain.touchNotes(x, Array.from({ length: x.beats + 1 }, (_, k) => k * P), a, 0, 3).some((e) => /^(tom|snare)/.test(e.sound)), find = (a) => Array.from({ length: 20 }, (_, i) => Brain.touches(a, 0, a.duration - 20, 'club', 0.02 + i / 20.5).filter((x) => fast(a, x)));
+  const flat = track(124); for (const x of find(flat)) for (const e of x) { const at = e.at + e.beats * P, i = flat.parts.findIndex((p) => Math.abs(p.at - at) < 0.1); assert.ok(flat.parts[i].power - flat.parts[i - 1].power > 0.2, 'no drop there'); }
+  assert.ok(find(flat).every((x) => x.length <= 1), 'more than once in a track'); assert.ok(find(flat).some((x) => x.length)); assert.ok(find(track(124, { lead: () => 1 })).every((x) => !x.length), 'over the singing');
+});
 test('nobody guesses: unclear chords mean no melody, and Off means off', () => {
   const vague = () => track(124, { sure: 20 }), { m, p } = mix('blend', vague(), vague()); assert.ok(Brain.score(p, m, null).every((e) => e.note === undefined));
   for (const kind of [null, 'blend', 'dropswap', 'spin']) { const x = mix(kind, track(124), track(124), { band: 'off' }); assert.deepEqual(Brain.score(x.p, x.m, null), []); }
