@@ -54,3 +54,7 @@ Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis an
 ```bash
 npm test
 ```
+
+## License
+
+[MIT](LICENSE)
