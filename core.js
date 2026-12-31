@@ -302,6 +302,17 @@ function DJCore() {
     return { kind, when, dur, bStart: when, bPos, bRate: rate, synced };
   }
 
+  // How loud a stretch is, against the track's own loud level.
+  function loudAt(t, pos, sec = 8) {
+    let s = 0, n = 0; for (let i = Math.max(0, Math.round(pos * t.fps)); i < Math.min(t.full.length, (pos + sec) * t.fps); i++) { s += t.full[i] ** 2; n++; }
+    return n ? Math.sqrt(s / n) / 63.75 : 0;
+  }
+  // Moving a track by a semitone or so can make two keys fit. Returns the smallest move that helps.
+  function tune(a, b) {
+    if (!a || !b) return { shift: 0, clash: 1.5 };
+    return [0, 1, -1, 2, -2].map((n) => ({ shift: n, clash: keyClash(a, 1, { ...b, root: (b.root + n + 12) % 12 }, 1) })).sort((x, y) => Math.max(1, x.clash) + Math.abs(x.shift) * 0.45 - Math.max(1, y.clash) - Math.abs(y.shift) * 0.45)[0];
+  }
+
   // Next track by tempo, key and wanted energy, skipping recent ones.
   function pickNext(tracks, current, rate, recent, want = 5, lock = false) {
     const pool = tracks.filter((t) => t.info && t !== current);
@@ -312,7 +323,7 @@ function DJCore() {
       if (!current?.info) return e;
       const ok = steady(t.info) && steady(current.info), r = ok ? matchRate(current.info.bpm * rate, t.info) : 1;
       const off = ok ? Math.abs(r - 1) : 0.15;
-      return e + off * 20 + (off > 0.08 ? 1.5 : 0) + Math.min(3, keyClash(current.info.key, lock ? 1 : rate, t.info.key, lock ? 1 : r)) * 0.35;
+      return e + off * 20 + (off > 0.08 ? 1.5 : 0) + Math.min(3, lock ? tune(current.info.key, t.info.key).clash + Math.abs(tune(current.info.key, t.info.key).shift) * 0.4 : keyClash(current.info.key, rate, t.info.key, r)) * 0.35;
     };
     return list.sort((x, y) => cost(x) - cost(y))[0] ?? null;
   }
@@ -350,6 +361,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, loudAt, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

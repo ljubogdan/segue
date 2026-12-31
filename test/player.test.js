@@ -94,3 +94,11 @@ test('hands on the record: every trick sounds, stays clean and lets the track ru
   const { out } = run(tone(300, 10), 2, {}, [{ when: 1000, msg: { hand: { type: 'reverse', at: 2000, len: SR * 9, slice: 1 } } }, { when: SR, msg: { letgo: true } }]);
   assert.ok(Math.abs(out[SR * 1.5] - 0.5 * Math.sin(2 * Math.PI * 300 * 1.5)) < 1e-4, 'let go early');
 });
+
+test('moving the key changes pitch and nothing else', () => {
+  for (const n of [-2, -1, 1, 2]) for (const rate of [1, 0.96, 1.05]) for (const hz of [110, 440]) {
+    const { out, v } = run(tone(hz, 9), 5, { rate, shift: 2 ** (n / 12) }), want = hz * 2 ** (n / 12);
+    assert.ok(Math.abs(freq(out, 1, 4) / want - 1) < 0.008, `${n} semitones at ${rate}: ${freq(out, 1, 4).toFixed(1)} instead of ${want.toFixed(1)}`);
+    assert.ok(Math.abs(v.pos - out.length * rate) < 1 && Math.abs(v.head - v.pos) < 0.02 * SR, `off by ${(v.head - v.pos) / SR}`);
+  }
+});

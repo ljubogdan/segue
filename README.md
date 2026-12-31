@@ -30,8 +30,12 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
   - *Hook*: the last words of the old track loop over the beat of the new one.
   - *Loop*: a loop gets shorter and shorter, then the new track drops.
   - *Drum bridge*: drums carry the floor from one tempo to another, for tracks too far apart to match.
-  - *Echo* and *backspin*: a quick way out, straight into the drop.
-- **A band**: drums, hand percussion, risers, impacts and a low drone in the key of the track, made in code and locked to the beat. *Style* sets how much of it you hear: Clean, Club or Wild.
+  - *Wash*: the old track dissolves into a big room, for songs without a steady beat.
+  - *Opening filter*, *underwater fade*, *bassline first*, *pumping fade* and *flanger sweep*: five more ways to melt one track into the next.
+  - *Beat chop*: cutting between both tracks on the beat.
+  - *Echo*, *backspin*, *stutter*, *scratch* and *slam*: quick ways out, straight into the drop.
+- **A band**: drums, hand percussion, risers, impacts and a low drone in the key of the track, made in code and locked to the beat. *Style* sets how much of it you hear: Smooth, Club or Wild.
+- **Smooth joints**: keys are matched by moving a track up to two semitones, tempos meet half way before the mix, voices trade places instead of singing over each other, loudness is evened out, and live drummers are followed beat by beat.
 
 ## What you can do by hand
 

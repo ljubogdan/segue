@@ -5,8 +5,8 @@ function SeguePlayer() {
   const ms = (x) => Math.round(x * sampleRate / 1000);
 
   class Voice {
-    constructor(ch, { id, start, pos, rate, loop, lock }, soft) {
-      Object.assign(this, { ch, id, start, pos, rate, loop, lock });
+    constructor(ch, { id, start, pos, rate, loop, lock, shift = 1 }, soft) {
+      Object.assign(this, { ch, id, start, pos, rate, loop, lock, shift });
       this.len = ch[0].length; this.stop = Infinity;
       this.time = start; // the moment this.pos belongs to
       this.fadeIn = soft ? ms(5) : ms(1); this.age = 0;
@@ -28,11 +28,11 @@ function SeguePlayer() {
     // Key lock: play at the original speed and hop now and then to stay on time,
     // always to the spot where the waveform matches best.
     hop() {
-      const late = this.pos - this.head, dir = this.rate > 1 ? 1 : -1, off = late * dir;
+      const late = this.pos - this.head, dir = this.rate > this.shift ? 1 : -1, here = Math.round(this.head), off = late * dir;
       if (off < ms(2)) return;
       const ref = this.ref ??= new Float32Array(Math.ceil(this.win / 4));
       let er = 1e-9;
-      for (let k = 0; k < ref.length; k++) { const v = this.mono(this.head + k * 4); ref[k] = v; er += v * v; }
+      for (let k = 0; k < ref.length; k++) { const v = this.mono(here + k * 4); ref[k] = v; er += v * v; }
       const score = (at) => { let s = 0, e = 1e-9; for (let k = 0; k < ref.length; k++) { const v = this.mono(at + k * 4); s += v * ref[k]; e += v * v; } return s / Math.sqrt(e * er); };
       const base = Math.round(this.pos);
       let best = -2, to = base;
@@ -44,7 +44,7 @@ function SeguePlayer() {
 
     // Adds this voice to the output. Returns false once it is finished.
     render(out, frame, n) {
-      const locked = this.lock && Math.abs(this.rate - 1) > 1e-5, whole = this.lock;
+      const locked = this.lock && Math.abs(this.rate - this.shift) > 1e-5, whole = this.lock, tuned = this.shift !== 1; // tuned: the pitch is moved too
       const fo = ms(5);
       for (let i = Math.max(0, this.time - frame); i < n; i++) { // never the same moment twice, even if asked
         if (locked && !this.fade && --this.next <= 0) { this.next = 256; this.hop(); }
@@ -56,12 +56,12 @@ function SeguePlayer() {
         for (let c = 0; c < 2; c++) {
           let v;
           if (whole) {
-            v = this.get(c, this.head);
-            if (this.fade) { const m = this.fade / this.xf; v = v * (1 - m) + this.get(c, this.old) * m; }
+            v = tuned ? this.cubic(c, this.head) : this.get(c, this.head);
+            if (this.fade) { const m = this.fade / this.xf; v = v * (1 - m) + (tuned ? this.cubic(c, this.old) : this.get(c, this.old)) * m; }
           } else v = this.cubic(c, this.pos);
           out[c][i] += v * g;
         }
-        if (whole) { this.head++; if (this.fade) { this.old++; this.fade--; } }
+        if (whole) { this.head += this.shift; if (this.fade) { this.old += this.shift; this.fade--; } }
         this.pos += this.rate;
         if (!this.loop && this.pos >= this.len) return false;
       }

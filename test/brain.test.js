@@ -26,7 +26,7 @@ test('double drop puts both drops on the same beat', () => {
   const a = track(124, CLUB), b = track(126, CLUB), m = ask({ a, b, chance: [0.5, 0.2, 0.5] }); assert.equal(m.kind, 'double');
   const p = Brain.planMove(m, { a, aPos: m.leave - 1, aRate: 1, b, now: 50, lock: true }), t = p.when + 16 * 60 / 124;
   assert.ok(Math.abs(m.leave - 1 + (t - 50) - m.drop) < 0.01, 'old drop'); assert.ok(Math.abs(p.bPos + (t - p.bStart) * p.bRate - b.drop) < 0.01, 'new drop');
-  assert.notEqual(ask({ b: track(126, CLUB, { root: 10, minor: true }) }).kind, 'double');
+  assert.notEqual(ask({ lock: false, b: track(126, CLUB, { root: 10, minor: true }) }).kind, 'double');
 });
 test('a drum bridge glides from one tempo to the other', () => {
   for (const [x, y] of [[95, 126], [128, 92], [100, 150], [174, 120]]) {
@@ -41,15 +41,15 @@ test('a drum bridge glides from one tempo to the other', () => {
 test('keeps changing tricks and respects the style', () => {
   let seed = 3; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647, recent = [], kinds = new Set();
   for (let i = 0; i < 40; i++) { const m = ask({ a: track(124, [...CLUB, 1, 1]), b: track(122, CLUB, { root: 4, minor: true }), recent, chance: [r(), r(), r()], energy: 7 }); recent.push(m.kind); kinds.add(m.kind); assert.ok(!(recent.at(-2) === m.kind && recent.at(-3) === m.kind), 'three in a row: ' + recent.slice(-3)); }
-  assert.ok(kinds.size >= 3, [...kinds].join());
-  for (let i = 0; i < 40; i++) { const m = ask({ style: 'clean', chance: [r(), r(), r()], b: track(80 + i * 2, CLUB) }); assert.ok(['blend', 'filter', 'echo'].includes(m.kind) && !m.band.length, m.kind); }
+  assert.ok(kinds.size >= 6, [...kinds].join());
+  for (let i = 0; i < 40; i++) { const m = ask({ style: 'clean', chance: [r(), r(), r()], b: track(80 + i * 2, CLUB) }); assert.ok(['blend', 'filter', 'echo', 'wash', 'rise', 'submerge', 'bass'].includes(m.kind) && !m.band.length, m.kind); }
 });
 test('every plan and every note is playable', () => {
   let seed = 11; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pick = (x) => x[Math.floor(r() * x.length)];
   for (let i = 0; i < 20000; i++) {
     const shape = () => Array.from({ length: Math.floor(r() * 24) }, () => 0.2 + 0.8 * r()), make = () => { const t = track(60 + r() * 130, shape(), r() < 0.2 ? null : { root: Math.floor(r() * 12), minor: r() < 0.5 }); if (r() < 0.15) t.confidence = 1; if (!t.parts.length) Object.assign(t, { duration: 1 + r() * 20 }, { end: 1, out: 1, outro: 1 }); return t; };
     const a = make(), b = make(), aRate = 0.93 + r() * 0.14, now = r() * 500, entered = r() * a.duration * 0.5, style = pick(['clean', 'club', 'wild']), soon = r() < 0.3, aPos = r() * a.duration;
-    const m = Brain.nextMove({ a, b, entered, aRate, levelA: 1 + r() * 9, levelB: 1 + r() * 9, energy: 1 + r() * 9, style, recent: [pick(['blend', 'loop'])], maxPlay: pick([null, null, Infinity, 45]), beats: pick([null, 16, 64]), chance: [r(), r(), r()], now: soon, wish: pick([null, null, 'loop', 'bridge', 'double', 'echo']) });
+    const m = Brain.nextMove({ a, b, entered, aRate, levelA: 1 + r() * 9, levelB: 1 + r() * 9, energy: 1 + r() * 9, style, recent: [pick(['blend', 'loop'])], maxPlay: pick([null, null, Infinity, 45]), beats: pick([null, 16, 64]), chance: [r(), r(), r()], now: soon, wish: pick([null, null, 'loop', 'bridge', 'double', 'echo', 'wash', 'chop', 'pump', 'rise', 'slam', 'scratch', 'stutter']) });
     assert.ok(Number.isFinite(m.leave) && m.leave <= a.duration + 0.01, JSON.stringify(m)); if (soon) { m.leave = aPos; m.now = true; }
     const p = Brain.planMove(m, { a, aPos, aRate, b, now, lock: r() < 0.5 }), what = JSON.stringify([i, m.kind, { ...p, times: p.times.length }, aPos, a.duration, b.duration]);
     for (const k of ['when', 'dur', 'bStart', 'bPos', 'bRate', 'hold']) assert.ok(Number.isFinite(p[k]), k + ' ' + what);

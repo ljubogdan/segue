@@ -105,7 +105,7 @@ const ICON = { play: '<svg viewBox="0 0 18 18"><path d="M4 2l12 7-12 7z"/></svg>
 
 class Deck {
   constructor(name) {
-    this.name = name; this.track = null; this.buffer = null; this.node = null; this.voice = 0; this.playing = false; this.lock = settings.lock ?? true; this.mode = 'Cues'; this.taps = []; this.jams = new Map(); this.touched = new Set(); this.easeAt = 0;
+    this.name = name; this.track = null; this.buffer = null; this.node = null; this.voice = 0; this.playing = false; this.lock = settings.lock ?? true; this.mode = 'Cues'; this.taps = []; this.jams = new Map(); this.touched = new Set(); this.shift = 0; this.aim = 0; this.easeAt = 0;
     this.pos = 0; this.cue = 0; this.entered = 0; this.rate = 1; this.anchors = []; this.loop = null; this.ease = false; this.token = 0; this.loading = false; this.easeAt = 0;
     const eq = (type, f, q) => { const n = ctx.createBiquadFilter(); n.type = type; n.frequency.value = f; if (q) n.Q.value = q; return n; };
     this.trim = ctx.createGain();
@@ -318,6 +318,7 @@ class Deck {
     if (token !== this.token) return false;
     const ch = [0, 1].map((c) => buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)).slice());
     this.node.port.postMessage({ load: ch }, ch.map((c) => c.buffer));
+    this.shift = 0; this.aim = 0;
     this.buffer = { duration: buffer.duration }; this.cue = this.pos = this.entered = C.entry(track.info, enter()).drop;
     this.trim.gain.value = clamp(0.2 / (track.info.loud || 0.2), 0.3, 2.5); // even out loudness between tracks
     for (const k in CONTROLS) this.set(k, CONTROLS[k][3]);
@@ -339,7 +340,7 @@ class Deck {
     if (!this.buffer) return;
     const sr = ctx.sampleRate, l = this.loop; pos = Math.max(0, pos);
     this.voice = ++voices;
-    this.node.port.postMessage({ play: { id: this.voice, start: Math.round(when * sr), pos: pos * sr, rate: this.rate, lock: this.lock, loop: l && { from: l.from * sr, to: l.to * sr } } });
+    this.node.port.postMessage({ play: { id: this.voice, start: Math.round(when * sr), pos: pos * sr, rate: this.rate, lock: this.lock, shift: this.lock ? 2 ** (this.shift / 12) : 1, loop: l && { from: l.from * sr, to: l.to * sr } } });
     this.anchors = [{ t: when, p: pos, r: this.rate }];
     this.playing = true;
     this.label();
@@ -647,6 +648,7 @@ async function prepare(d) {
 }
 function played(t) { history.unshift(t); log.push({ t, at: Date.now() }); recent.push(t); if (recent.length > Math.max(1, Math.floor(tracks.length * 0.6))) recent.shift(); }
 // The next move, decided as soon as both tracks are known and kept until something changes.
+const tuned = (d) => { const i = d.track.info; return d.shift && i.key ? { ...i, key: { ...i.key, root: (i.key.root + d.shift + 12) % 12 } } : i; }; // the track in the key it is playing in
 let plan = null, wish = null, lastTouch = null;
 const kinds = [];
 function move(d = main(), soon = false) {
@@ -657,26 +659,56 @@ function move(d = main(), soon = false) {
   if (plan?.key === key && plan.a === a) return plan;
   const chance = plan?.a === a && plan.to === (b && o.track) ? plan.chance : [Math.random(), Math.random(), Math.random()];
   const base = { entered: d.entered, aRate: d.rate, energy: wanted(), maxPlay: maxPlay(), beats: beats(), chance };
-  const m = b ? Brain.nextMove({ ...base, a, b, lock: d.lock && o.lock, levelA: d.track.level, levelB: o.track.level, style: $('style').value, recent: kinds, now: soon, wish }) : { kind: null, leave: Brain.leave(a, { ...base, level: d.track.level, wiggle: chance[0] * 2 - 1, beats: beats() ?? 32 }).at };
+  const m = b ? Brain.nextMove({ ...base, a: tuned(d), b, lock: d.lock && o.lock, levelA: d.track.level, levelB: o.track.level, style: $('style').value, recent: kinds, now: soon, wish }) : { kind: null, leave: Brain.leave(a, { ...base, level: d.track.level, wiggle: chance[0] * 2 - 1, beats: beats() ?? 32 }).at };
   return (plan = { ...m, key, a, to: b && o.track, chance });
 }
 const leaveAt = (d) => move(d)?.leave ?? Infinity;
 
 function beginMix(from, to, soon) {
-  const a = from.track.info, b = C.entry(to.track.info, enter()), now = ctx.currentTime, aPos = from.at(now);
+  const own = to.track.info, a = tuned(from), b = C.entry(own, enter()), now = ctx.currentTime, aPos = from.at(now);
   const m = { ...move(from, soon) }; if (soon) { m.now = true; m.leave = aPos; }
   const p = Brain.planMove(m, { a, aPos, aRate: from.rate, b, now, lock: from.lock && to.lock });
-  band.stop(); from.ease = false;
+  band.stop(); from.ease = false; from.aim = 0;
+  to.shift = m.shift ?? 0;
+  // Ride the gain, so the new track comes out as loud as the old one goes in.
+  const even = clamp(0.2 / (own.loud || 0.2), 0.3, 2.5), ride = clamp(Math.sqrt((C.loudAt(a, aPos - 6) || 1) / (C.loudAt(own, p.bPos + p.dur * p.bRate) || 1)), 0.75, 1.3);
+  to.trim.gain.cancelScheduledValues(now); to.trim.gain.setValueAtTime(even * ride, now); to.trim.gain.setTargetAtTime(even, p.when + p.dur + 4, 6);
   to.padsOff(); to.flat(); to.setRate(p.bRate);
   from.delay.delayTime.value = from.bpm ? 45 / from.bpm : 0.375;
-  if (['blend', 'filter', 'double'].includes(p.kind)) to.set('low', -1);
+  if (['blend', 'filter', 'double', ...Object.keys(HANDS)].includes(p.kind)) to.set('low', p.kind === 'bass' ? 0 : -1);
   to.play(p.bStart, p.bPos); to.entered = p.bPos;
-  if (['echo', 'spin'].includes(p.kind)) from.stopAt(p.bStart);
-  for (const h of p.hand ?? []) from.hand(h.type, h.at, h.len); // cut exactly on the drop
+  if (['echo', 'spin', 'stutter', 'scratch', 'slam'].includes(p.kind)) from.stopAt(p.bStart);
+  for (const h of p.hand ?? []) from.hand(h.type, h.at, h.len, h.slice); // cut exactly on the drop
   kinds.push(p.kind);
   mix = { ...p, from, to, x0: from === A ? 0 : 1, free: new Set(), step: 0, volume: from.ui.c.volume.value };
-  mix.part = band.play(Brain.score(p, m, b.key));
+  if (p.kind === 'chop' || p.kind === 'pump') cutUp(mix);
+  mix.part = band.play(Brain.score(p, m, b.key && { ...b.key, root: (b.key.root + to.shift + 12) % 12 }));
 }
+// What the hands do during each fade. u runs from 0 to 1; s is a smooth step.
+const HANDS = {
+  // The new track starts as a thin top line and opens downwards.
+  rise: (u, s) => ({ x: 0.5 * s(u / 0.3) + 0.5 * s((u - 0.65) / 0.35), to: { filter: 0.62 * (1 - s(u / 0.5)), mid: -0.4 * (1 - s((u - 0.35) / 0.2)) }, from: { mid: -0.6 * s((u - 0.45) / 0.2), high: -0.5 * s((u - 0.5) / 0.4) } }),
+  // The old track sinks under water while the new one surfaces.
+  submerge: (u, s) => ({ x: 0.5 * s(u / 0.4) + 0.5 * s((u - 0.7) / 0.3), to: { filter: 0.45 * (1 - s(u / 0.45)), mid: -0.4 * (1 - s((u - 0.25) / 0.25)) }, from: { filter: -0.62 * s((u - 0.1) / 0.75) } }),
+  // The new bassline goes under the old song first; the rest follows.
+  bass: (u, s) => ({ x: 0.5 * s(u / 0.08) + 0.5 * s((u - 0.7) / 0.3), swap: s(u / 0.04), to: { mid: -0.85 * (1 - s((u - 0.45) / 0.2)), high: -0.8 * (1 - s((u - 0.3) / 0.25)) }, from: { mid: -0.7 * s((u - 0.45) / 0.2), high: -0.5 * s((u - 0.35) / 0.3) } }),
+  // The old track breathes with the beat until it is gone.
+  pump: (u, s) => ({ x: 0.5 * s(u / 0.35) + 0.5 * s((u - 0.7) / 0.3), to: { mid: -0.5 * (1 - s((u - 0.3) / 0.25)) }, from: { mid: -0.5 * s((u - 0.45) / 0.2), filter: 0.35 * s((u - 0.55) / 0.45) } }),
+  flange: (u, s) => ({ x: 0.5 * s(u / 0.4) + 0.5 * s((u - 0.65) / 0.35), jet: 0.7 * s((u - 0.1) / 0.3) * (1 - s((u - 0.85) / 0.15)), to: { mid: -0.5 * (1 - s((u - 0.35) / 0.25)) }, from: { mid: -0.5 * s((u - 0.5) / 0.2), filter: 0.6 * s((u - 0.4) / 0.6) } }),
+  // Cutting between the two on the beat; the gates do the work.
+  chop: (u, s) => ({ x: 0.5 * s(u / 0.02) + 0.5 * s((u - 0.96) / 0.04), to: {}, from: {} }),
+};
+// Beat-exact gates for the chop and the pump.
+function cutUp({ kind, from, to, times, solo }) {
+  const a = from.n.gate.gain, b = to.n.gate.gain;
+  if (kind === 'pump') { for (let k = 0; k < solo; k++) { const deep = 1 - 0.85 * (k / solo); a.setTargetAtTime(deep * 0.35, times[k], 0.004); a.setTargetAtTime(1 - 0.5 * (k / solo) ** 2, times[k] + (times[k + 1] - times[k]) * 0.3, 0.07); } return; }
+  for (let k = 0, was = null; k < solo; k++) { // first a taste, then half and half, then mostly the new one
+    const part = k / solo, fresh = part < 0.375 ? k % 4 === 3 : part < 0.75 ? k % 4 > 1 : k % 4 > 0;
+    if (fresh !== was) { a.setTargetAtTime(fresh ? 0 : 1, times[k], 0.003); b.setTargetAtTime(fresh ? 1 : 0, times[k], 0.003); was = fresh; }
+  }
+  b.setTargetAtTime(1, times[solo], 0.003);
+}
+const openGate = (d) => { d.n.gate.gain.cancelScheduledValues(ctx.currentTime); glide(d.n.gate.gain, 1); glide(d.jet.gain, 0); };
 function driveMix() {
   const m = mix, now = ctx.currentTime, p = (now - m.when) / m.dur;
   if (m.loop) for (let next; (next = m.loop.steps[m.step]) && m.times[next[0]] - now < 0.09; m.step++) { // the loop gets shorter and shorter
@@ -688,7 +720,19 @@ function driveMix() {
   const put = (d, k, v) => { if (!m.free.has(d.name + k)) d.set(k, v); };
   const slide = (v) => { if (!m.free.has('xf')) setX(m.x0 ? 1 - v : v); };
   if (m.kind === 'echo') { glide(m.from.send.gain, 0.8 * s(p * 1.5)); put(m.from, 'low', -0.6 * s(p)); put(m.from, 'filter', 0.32 * s(p)); slide(0.5 * s(p)); return; }
-  if (m.kind === 'spin') return slide(0.5 * s(p));
+  if (m.kind === 'wash') {
+    glide(m.from.wash.gain, 1.1 * s(p / 0.35)); put(m.from, 'low', -s(p / 0.4)); put(m.from, 'volume', m.volume * (1 - s((p - 0.1) / 0.7))); slide(0.5 * s(p / 0.3) + 0.5 * s((p - 0.7) / 0.3)); put(m.to, 'volume', 0.35 + 0.65 * s((p - 0.28) / 0.4)); return;
+  }
+  if (m.synced && (m.from.track.info.drifts || m.to.track.info.drifts) && m.from.playing && m.to.playing && now > m.bStart && now > (m.check ?? 0)) follow(m, now);
+  if (HANDS[m.kind]) {
+    const h = HANDS[m.kind](p, s), over = h.swap ?? s((p - 0.48) / 0.04);
+    slide(h.x); put(m.from, 'low', m.kind === 'chop' ? 0 : -over); put(m.to, 'low', m.kind === 'chop' ? 0 : over - 1);
+    for (const k in h.to) put(m.to, k, h.to[k]); for (const k in h.from) put(m.from, k, h.from[k]);
+    if (h.jet !== undefined) glide(m.from.jet.gain, h.jet);
+    return;
+  }
+  if (m.kind === 'slam') glide(m.from.wash.gain, 0.9 * s((p - 0.5) / 0.4)); // its tail rings on over the cut
+  if (['spin', 'stutter', 'scratch', 'slam'].includes(m.kind)) return slide(0.5 * s(p));
   if (m.kind === 'hook') { // words on top, new groove below
     put(m.from, 'low', -s(p / 0.03)); put(m.from, 'filter', 0.38 * s(p / 0.08) + 0.3 * s((p - 0.7) / 0.3)); glide(m.from.send.gain, 0.5 * s((p - 0.8) / 0.2)); slide(0.5 * s(p / 0.06)); return;
   }
@@ -704,22 +748,36 @@ function driveMix() {
   if (m.kind === 'double') { put(m.from, 'mid', -0.35 * swap); put(m.to, 'mid', -0.4 * (1 - swap)); slide(p < 0.5 ? 0.5 * s(p / 0.45) : 0.5 + 0.5 * s((p - 0.78) / 0.22)); put(m.from, 'filter', 0.6 * s((p - 0.75) / 0.25)); }
   else if (m.kind === 'blend') {
     slide(0.5 * s(p / 0.45) + 0.5 * s((p - 0.6) / 0.4));
+    // Highs first, then the voices, then what is left: never two singers at full volume.
+    const voices = s((p - 0.38) / 0.24); put(m.to, 'high', -0.35 * (1 - s(p / 0.3))); put(m.to, 'mid', -0.6 * (1 - voices)); put(m.from, 'mid', -0.6 * voices);
     put(m.from, 'high', -0.4 * s((p - 0.5) / 0.3)); put(m.from, 'filter', 0.5 * s((p - 0.6) / 0.4));
-  } else { slide(s(p)); put(m.from, 'mid', -0.7 * s(p / 0.5)); put(m.from, 'filter', 0.85 * s(p)); }
+  } else { slide(s(p)); put(m.to, 'mid', -0.5 * (1 - s((p - 0.2) / 0.4))); put(m.from, 'mid', -0.7 * s(p / 0.5)); put(m.from, 'filter', 0.85 * s(p)); }
+}
+// Live drummers wander. Keep the new track on their beat with tiny speed changes, like a hand on the platter.
+function follow(m, now) {
+  const f = (d) => { const i = d.track.info, p = d.at(now); return (p - C.beatNear(i, p).time) * i.bpm / 60; };
+  let off = f(m.from) - f(m.to); off -= Math.round(off); m.check = now + 0.6;
+  if (Math.abs(off) < 0.25) m.to.setRate(clamp(m.bRate + clamp(off * 0.06, -0.012, 0.012), m.bRate * 0.98, m.bRate * 1.02));
 }
 function endMix(finished) {
-  const { from, to, x0, bStart, kind, volume, hold, part } = mix; mix = null;
+  const { from, to, x0, bStart, kind, volume, hold, part } = mix; mix = null; openGate(from); openGate(to);
   if (!finished) {
     band.stop(part);
-    if (['echo', 'loop', 'bridge', 'hook', 'spin'].includes(kind) && from.playing) { from.loop = null; from.seek(from.at()); } // drop whatever was scheduled
-    from.flat(); to.flat(); from.set('volume', volume);
+    if (['echo', 'loop', 'bridge', 'hook', 'spin', 'stutter', 'scratch', 'slam'].includes(kind) && from.playing) { from.loop = null; from.seek(from.at()); } // drop whatever was scheduled
+    from.flat(); to.flat(); from.set('volume', volume); to.set('volume', 1); glide(from.wash.gain, 0);
     if (ctx.currentTime < bStart) { if (from.playing) { to.stop(); to.label(); } else { to.play(); setX(x0 ? 0 : 1); } }
     return;
   }
-  to.set('low', 0); to.set('mid', 0); setX(x0 ? 0 : 1);
+  to.set('low', 0); to.set('mid', 0); to.set('high', 0); to.set('filter', 0); to.set('volume', 1); glide(from.wash.gain, 0); setX(x0 ? 0 : 1);
   from.stop(); from.loop = null; from.auto = true; glide(from.send.gain, 0); played(to.track); from.label();
   to.easeAt = ctx.currentTime + hold; // keep the tempo while the band is still playing
   if (auto) prepare(from);
+}
+// Two tempos meet in the middle: before the mix the old track slowly moves half way, so neither is stretched much.
+function meet(d, o) {
+  if (ticks % 4 || !plan?.synced || !d.bpm || !o.bpm || d.easeAt || leaveAt(d) - d.at() > 26 || leaveAt(d) - d.at() < 2.5) return;
+  if (!d.aim) { const r = C.matchRate(d.track.info.bpm, o.track.info); d.aim = Math.abs(r - 1) < 0.08 ? 1 / Math.sqrt(r) : d.rate; }
+  d.ease = false; const e = d.aim - d.rate; if (Math.abs(e) > 0.0004) d.setRate(d.rate + Math.sign(e) * Math.min(Math.abs(e), 0.0008));
 }
 // Between mixes: a riser into the next drop, or some percussion where the track sounds thin.
 function touchUp(d) {
@@ -753,7 +811,7 @@ function tick() {
   const o = other(d);
   if (o.loading) return; // someone is loading it by hand
   if (!o.buffer || (o.track === d.track && !o.auto)) return void prepare(o);
-  if (!d.loop && !d.slip) touchUp(d);
+  if (!d.loop && !d.slip) { touchUp(d); meet(d, o); }
   if (!d.loop && !d.slip && !o.playing && d.at() >= leaveAt(d) - 2 * d.rate) beginMix(d, o);
 }
 async function startAuto() {
@@ -860,7 +918,7 @@ function paint() {
   decks.forEach((d, i) => {
     const t = d.track?.info, u = d.ui, y = i * H, mid = y + H / 2, pos = d.at();
     u.meter.set(level(d));
-    u.bpm.textContent = d.bpm ? d.bpm.toFixed(2) : t ? 'Free' : ''; u.key.textContent = t ? C.keyName(t.key) : '';
+    u.bpm.textContent = d.bpm ? d.bpm.toFixed(2) : t ? 'Free' : ''; u.key.textContent = t ? C.keyName(t.key && { ...t.key, root: (t.key.root + d.shift + 12) % 12 }) + (d.shift ? ` (${d.shift > 0 ? '+' : '−'}${Math.abs(d.shift)})` : '') : '';
     u.left.textContent = d.buffer ? `-${fmt((d.buffer.duration - pos) / d.rate)}` : ''; u.time.textContent = d.buffer ? fmt(pos) : d.loading ? 'Loading' : '';
     u.pct.textContent = `${d.rate >= 1 ? '+' : '−'}${Math.abs((d.rate - 1) * 100).toFixed(1)}%`;
     overview(d);
@@ -887,8 +945,8 @@ function paint() {
 // The system can stop our audio, for example when the sound card is unplugged.
 const stalled = () => ctx.state !== 'running' && decks.some((d) => d.playing);
 for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { if (stalled()) ctx.resume(); }, true);
-const STYLE = { blend: 'Blending', filter: 'Filtering', echo: 'Echoing', loop: 'Looping', bridge: 'Drumming', double: 'Double drop', hook: 'Looping the hook', spin: 'Spinning back' };
-const PLAN = { blend: 'long blend', filter: 'filter sweep', echo: 'echo out', loop: 'loop and drop', bridge: 'drum bridge', double: 'double drop', hook: 'hook over the new beat', spin: 'backspin' };
+const STYLE = { blend: 'Blending', filter: 'Filtering', echo: 'Echoing', loop: 'Looping', bridge: 'Drumming', double: 'Double drop', hook: 'Looping the hook', spin: 'Spinning back', wash: 'Dissolving', rise: 'Opening up', submerge: 'Going under', bass: 'Bass first', pump: 'Pumping', flange: 'Flanging', chop: 'Chopping', stutter: 'Stuttering', scratch: 'Scratching', slam: 'Slamming' };
+const PLAN = { blend: 'long blend', filter: 'filter sweep', echo: 'echo out', loop: 'loop and drop', bridge: 'drum bridge', double: 'double drop', hook: 'hook over the new beat', spin: 'backspin', wash: 'reverb wash', rise: 'opening filter', submerge: 'underwater fade', bass: 'bassline first', pump: 'pumping fade', flange: 'flanger sweep', chop: 'beat chop', stutter: 'stutter cut', scratch: 'scratch cut', slam: 'slam' };
 function status(m) {
   const st = $('status'), show = performance.now() < notice.until;
   let text = '';
