@@ -233,10 +233,12 @@ function DJCore() {
       if (left(p) < 1) p = min;
     }
     const dur = Math.max(0.3, Math.min(count * beat, left(p) - 0.05)), when = now + (p - aPos) / aRate;
-    if (kind === 'echo') return { kind, when, dur, bStart: when + dur, bPos: b.drop, bRate: synced ? rate : 1, synced };
+    const cut = (pos) => ({ kind: 'echo', when, dur: Math.min(dur, 4 * beat), bStart: when + Math.min(dur, 4 * beat), bPos: pos < b.duration * 0.8 ? Math.max(0, pos) : 0, bRate: synced ? rate : 1, synced });
+    if (kind === 'echo') return cut(b.drop);
     // Start the new track so that its drop lands exactly when the old one is gone.
     const first = Math.max(0, downbeatAfter(b, b.start)), lead = count * 60 / b.bpm;
     const bPos = b.drop - lead >= first - 0.02 ? Math.max(0, downbeatAfter(b, b.drop - lead)) : first;
+    if (bPos + dur * rate > b.duration - 2) return cut(b.start); // too short to blend: it would run out mid-mix
     return { kind, when, dur, bStart: when, bPos, bRate: rate, synced };
   }
 

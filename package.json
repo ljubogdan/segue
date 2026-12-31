@@ -4,5 +4,5 @@
   "description": "Auto DJ and two-deck mixer that runs in the browser",
   "license": "MIT",
   "private": true,
-  "scripts": { "test": "node --test" }
+  "scripts": { "test": "node --test", "test:browser": "node tools/e2e.mjs" }
 }

@@ -61,3 +61,16 @@ test('drum hits stay on time with key lock', () => {
   for (let b = 2; b < 20; b++) { const want = b * beat / 1.05; let i = Math.round(want - 0.03 * SR); while (Math.abs(out[i]) < 0.1 && i < want + 3000) i++; worst = Math.max(worst, Math.abs(i - want) / SR); }
   assert.ok(worst < 0.012, `${(worst * 1000).toFixed(1)} ms`);
 });
+
+test('a deck that misses some audio under load stays on time', () => {
+  global.currentFrame = 0;
+  const x = tone(200, 20), p = new Player(), send = (data) => p.port.onmessage({ data }), step = () => { p.process(null, [[new Float32Array(128), new Float32Array(128)]]); global.currentFrame += 128; };
+  send({ load: x }); send({ play: { id: 1, start: 64, pos: 0, rate: 1.04, loop: null, lock: true } });
+  for (let i = 0; i < 100; i++) step();
+  global.currentFrame += 128 * 9; // the browser skipped nine blocks
+  send({ rate: { at: currentFrame - 128 * 4, rate: 0.97 } });
+  const turn = currentFrame - 128 * 4;
+  for (let i = 0; i < 100; i++) step();
+  assert.ok(Math.abs(p.now.pos - ((turn - 64) * 1.04 + (currentFrame - turn) * 0.97)) < 0.5, `off by ${p.now.pos - ((turn - 64) * 1.04 + (currentFrame - turn) * 0.97)}`);
+  assert.ok(Math.abs(p.now.head - p.now.pos) < 0.012 * SR);
+});

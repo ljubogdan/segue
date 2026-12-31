@@ -53,19 +53,22 @@ Shift-click a hot cue to clear it. Double-click a knob or fader to reset it.
 
 ## Limits
 
-- Segue plays local, DRM-free files your browser can decode: usually MP3, FLAC, M4A, OGG, Opus and WAV. It does not work with streaming services. Spotify, for one, [doesn't allow apps to mix its tracks](https://developer.spotify.com/policy).
+- Segue plays local, DRM-free files your browser can decode: MP3, FLAC, M4A (AAC and Apple Lossless), OGG, Opus and WAV. Copy-protected files, such as old iTunes purchases or streaming downloads, don't work. It does not work with streaming services. Spotify, for one, [doesn't allow apps to mix its tracks](https://developer.spotify.com/policy).
 - Automix changes tempo by up to 8%. Beyond that it echoes out instead.
 - Beat detection can land on the wrong beat, most often in half-time trap. The Grid pads fix that.
 - Beat detection assumes a steady tempo. Live recordings and tracks that change tempo may be mixed without beat matching.
+- Tracks over 45 minutes don't fit on a deck.
 - Recordings are WebM files with Opus audio.
 
 ## Development
 
-Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
+Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, `alac.js` the Apple Lossless decoder, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
 
 ```bash
 npm test
 ```
+
+`npm run test:browser` tries to break the whole app in headless Chrome: random commands, damaged files, lost storage, a missing sound card and long Automix sets. Use `SEED` and `TIME` to vary the random runs.
 
 ## License
 

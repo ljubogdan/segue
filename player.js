@@ -8,6 +8,7 @@ function SeguePlayer() {
     constructor(ch, { id, start, pos, rate, loop, lock }, soft) {
       Object.assign(this, { ch, id, start, pos, rate, loop, lock });
       this.len = ch[0].length; this.stop = Infinity;
+      this.time = start; // the moment this.pos belongs to
       this.fadeIn = soft ? ms(5) : ms(1); this.age = 0;
       this.head = Math.round(pos); this.old = 0; this.fade = 0; this.next = 0;
       this.xf = ms(10); this.win = ms(20); this.reach = ms(9);
@@ -63,6 +64,7 @@ function SeguePlayer() {
         this.pos += this.rate;
         if (!this.loop && this.pos >= this.len) return false;
       }
+      this.time = Math.max(this.time, frame + n);
       return true;
     }
   }
@@ -75,22 +77,23 @@ function SeguePlayer() {
         const v = this.now;
         if (m.load) { this.ch = m.load; }
         if (m.play) {
-          const p = m.play, lag = Math.max(0, currentFrame - p.start);
-          p.pos += lag * p.rate; p.start += lag;
-          const live = v && this.voices.includes(v);
+          const p = m.play, live = v && this.voices.includes(v);
           if (live) v.stop = Math.min(v.stop, p.start);
           this.now = new Voice(this.ch, p, live); this.voices.push(this.now); this.rates = [];
         }
         if (m.rate) this.rates.push(m.rate);
         if (m.stop !== undefined && v) v.stop = Math.max(currentFrame, m.stop);
-        if (m.ask) this.port.postMessage({ frame: currentFrame, pos: v?.pos, head: v?.head });
+        if (m.ask) this.port.postMessage({ frame: v?.time ?? currentFrame, pos: v?.pos, head: v?.head });
       };
     }
     process(_, [out]) {
       const n = out[0].length;
+      // A busy computer can skip blocks. Move on as if they had played, or the decks would drift apart.
+      // The same goes for commands that arrive late.
+      for (const v of this.voices) { const gap = currentFrame - v.time; if (gap > 0) { v.pos += gap * v.rate; v.head += Math.round(gap * v.rate); v.fade = 0; v.time = currentFrame; } }
       while (this.rates.length && this.rates[0].at < currentFrame + n) {
         const { at, rate } = this.rates.shift(), v = this.now;
-        if (v) { if (at > v.start) v.pos += (rate - v.rate) * (currentFrame - at); v.rate = rate; }
+        if (v) { v.pos += (rate - v.rate) * (v.time - Math.max(at, v.start)); v.rate = rate; }
       }
       this.voices = this.voices.filter((v) => { const alive = v.render(out, currentFrame, n); if (!alive && v === this.now) this.port.postMessage({ ended: v.id }); return alive; });
       return true;

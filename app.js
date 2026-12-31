@@ -10,7 +10,7 @@ master.connect(limiter);
 const ready = ctx.audioWorklet.addModule('data:text/javascript,' + encodeURIComponent(`registerProcessor('segue', (${SeguePlayer})())`));
 const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, 0.012);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const settings = (() => { try { return JSON.parse(localStorage.segue ?? '{}'); } catch { return {}; } })();
+const settings = (() => { try { return JSON.parse(localStorage.segue ?? '{}') ?? {}; } catch { return {}; } })();
 const remember = (k, v) => { settings[k] = v; try { localStorage.segue = JSON.stringify(settings); } catch { /* private window */ } };
 const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
@@ -204,12 +204,13 @@ class Deck {
     else {
       if (!this.hands()) return;
       info.found ??= { bpm: info.bpm, anchor: info.anchor, down: info.down, confidence: info.confidence };
-      if (i < 2 && this.bpm) C.scaleGrid(info, i ? 2 : 0.5);
+      if (i < 2 && this.bpm) { const k = i ? 2 : 0.5; if (info.bpm * k < 40 || info.bpm * k > 300) return say('The tempo has to stay between 40 and 300 BPM.', true); C.scaleGrid(info, k); }
       if (i === 2) {
         const now = performance.now(); if (now - this.taps.at(-1) > 2000) this.taps = [];
         this.taps.push(now);
         const n = this.taps.length - 1; if (n < 4) return say(`Keep tapping, ${4 - n} more.`);
-        C.setTempo(info, 60000 * n / (now - this.taps[0]) / this.rate, at);
+        const bpm = 60000 * n / (now - this.taps[0]) / this.rate; if (bpm < 40 || bpm > 300) return say('The tempo has to stay between 40 and 300 BPM.', true);
+        C.setTempo(info, bpm, at);
       }
       if (i === 3) C.setDown(info, at);
       if (i > 3 && i < 7 && this.bpm) C.shiftGrid(info, [-0.005, 0.005, 30 / info.bpm][i - 4]);
@@ -243,6 +244,7 @@ class Deck {
     if (beats && !this.slip) {
       if (mix || !this.bpm) return;
       const t = this.track.info, p = this.at(), len = beats * 60 / t.bpm, b = C.beatNear(t, p).time, from = Math.max(0, b + Math.floor((p - b) / len) * len);
+      if (from + len > this.buffer.duration) return;
       this.slip = { t: ctx.currentTime, p }; this.loop = { beats: 0, from, to: from + len };
       this.play(ctx.currentTime + 0.02, p + 0.02 * this.rate);
     } else if (!beats && this.slip) {
@@ -313,7 +315,9 @@ class Deck {
     this.playing = true;
     this.label();
   }
-  ended() { this.voice = 0; this.padsOff(); this.slip = null; this.pos = this.track.info.start; this.playing = false; this.loop = null; this.label(); }
+  ended() { this.voice = 0; this.padsOff(); this.slip = null; this.pos = this.track.info.start; this.playing = false; this.loop = null; lastEnded = this; this.auto = true; this.label();
+    if (auto && !mix && other(this).playing) setX(this === A ? 1 : 0); // don't leave the crossfader on a silent deck
+  }
   stopAt(t) { this.node.port.postMessage({ stop: Math.round(t * ctx.sampleRate) }); }
   stop() { if (this.voice) this.stopAt(0); this.voice = 0; this.slip = null; this.playing = false; }
   pause() { this.pos = this.at(); this.stop(); this.label(); }
@@ -349,7 +353,7 @@ class Deck {
     if (!this.hands()) return;
     const p = this.at();
     if (beats && !this.bpm) return say('Loops need a track with a steady beat.', true);
-    if (beats) { const from = Math.max(0, C.beatNear(this.track.info, p).time); this.loop = { beats, from, to: Math.min(this.buffer.duration, from + beats * 60 / this.track.info.bpm) }; } else this.loop = null;
+    if (beats) { const from = Math.max(0, C.beatNear(this.track.info, p).time); const to = Math.min(this.buffer.duration, from + beats * 60 / this.track.info.bpm); if (to - from < 0.02) return; this.loop = { beats, from, to }; } else this.loop = null;
     if (this.playing) this.play(ctx.currentTime + 0.02, p + 0.02 * this.rate); else this.label();
   }
 }
@@ -369,11 +373,24 @@ const main = () => { const p = decks.filter((d) => d.playing); return p.length =
 
 // ---------- library ----------
 const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 3;
-const usable = (t) => t.info && (t.demo !== undefined || t.file || t.granted);
+const LONGEST = 45 * 60; // seconds; a decoded hour takes over a gigabyte
+const usable = (t) => t.info && !t.bad && t.info.duration <= LONGEST && (t.demo !== undefined || t.file || t.granted);
 async function fileOf(t) { return t.file ?? t.handle.getFile(); }
+const Alac = SegueAlac();
+async function lossless(buf, to) { // Apple Lossless, which Chrome can't read itself
+  const { rate, channels } = await work({ alac: buf }, [buf]), n = channels[0].length, b = new AudioBuffer({ length: n, numberOfChannels: channels.length, sampleRate: rate });
+  channels.forEach((x, i) => b.copyToChannel(x, i));
+  if (rate === to) return b;
+  const o = new OfflineAudioContext(channels.length, Math.ceil(n * to / rate), to), s = o.createBufferSource();
+  s.buffer = b; s.connect(o.destination); s.start();
+  return o.startRendering();
+}
 async function decode(track, rate, buf) {
   const c = rate ? new OfflineAudioContext(1, 1, rate) : ctx;
-  if (track.demo === undefined) return c.decodeAudioData(buf ?? await (await fileOf(track)).arrayBuffer());
+  if (track.demo === undefined) {
+    if (!buf) { const f = await fileOf(track); buf = await f.arrayBuffer(); }
+    return Alac.open(buf) ? lossless(buf, c.sampleRate) : c.decodeAudioData(buf);
+  }
   const sr = rate ?? ctx.sampleRate, [l, r] = await work({ demo: track.demo, sr }), b = c.createBuffer(2, l.length, sr);
   b.copyToChannel(l, 0); b.copyToChannel(r, 1);
   return b;
@@ -389,13 +406,13 @@ function persist(t, waves) {
 }
 async function hydrate(t) { if (!t.info.full) { const w = await Store.get('waves', t.id); if (!w) { t.info = null; renderList(); scan(); throw new Error('Analysis is missing'); } Object.assign(t.info, w); } }
 function release(t) { if (t.stored && !decks.some((d) => d.track === t)) for (const k of HEAVY) delete t.info?.[k]; }
-const worker = new Worker(URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})();
-onmessage=({data:{id,x,demo,sr}})=>{try{postMessage({id,r:x?C.analyze(x):C.demo(demo,sr)})}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' })));
+const worker = new Worker(URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})();
+onmessage=({data:{id,x,demo,sr,alac}})=>{try{const r=alac?L.decode(alac):x?C.analyze(x):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' })));
 // Analysis blocks a worker for a while, so the clock gets its own.
 const clock = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),50)"], { type: 'text/javascript' })));
 clock.onmessage = () => tick();
 const jobs = new Map(); let jobId = 0;
-const work = (m) => new Promise((ok, no) => { jobs.set(++jobId, { ok, no }); worker.postMessage({ id: jobId, ...m }); });
+const work = (m, give = []) => new Promise((ok, no) => { jobs.set(++jobId, { ok, no }); worker.postMessage({ id: jobId, ...m }, give); });
 worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); data.e ? j.no(new Error(data.e)) : j.ok(data.r); };
 
 let scanning = false;
@@ -412,13 +429,13 @@ async function scan() {
     $('progress').textContent = `Analyzing, ${todo.length} left`;
     try {
       let buf;
-      if (t.demo === undefined) { buf = await (await fileOf(t)).arrayBuffer(); Object.assign(t, readTags(buf)); }
+      if (t.demo === undefined) { const f = await fileOf(t); if (f.size > 600e6) throw new Error('too big'); buf = await f.arrayBuffer(); Object.assign(t, readTags(buf)); }
       const b = await decode(t, C.RATE, buf), x = new Float32Array(b.length);
       for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += d[i] / b.numberOfChannels; }
       t.info = await work({ x });
       rank();
       await persist(t, true); release(t);
-    } catch { t.bad = true; }
+    } catch (e) { t.bad = e.message === 'protected' ? 'Protected' : true; }
     renderList();
   }
   $('progress').textContent = '';
@@ -463,12 +480,18 @@ async function access(ask) {
 async function reconnect() { if (tracks.some((t) => t.handle && !t.file && !t.granted)) await access(true); else pick('folder'); }
 async function restore() {
   if (!await Store.open()) return;
-  roots.push(...await Store.all('roots'));
-  for (const { version, ...t } of await Store.all('tracks')) if (!tracks.some((x) => x.id === t.id)) addTrack({ ...t, info: version === VERSION ? t.info : null, stored: version === VERSION });
+  roots.push(...(await Store.all('roots')).filter((r) => r.handle));
+  const sound = (i) => i && ['bpm', 'anchor', 'down', 'phrase', 'confidence', 'duration', 'fps', 'start', 'end', 'drop', 'outro', 'energy', 'loud'].every((k) => Number.isFinite(i[k]));
+  for (const { version, ...t } of await Store.all('tracks')) {
+    if (tracks.some((x) => x.id === t.id)) continue;
+    const ok = version === VERSION && sound(t.info), name = nameOf(String(t.id).split('|')[0]);
+    addTrack({ ...t, title: t.title || name.title, artist: t.artist || '', cues: PADS.map((_, i) => (Number.isFinite(t.cues?.[i]) ? t.cues[i] : null)), art: t.art instanceof Blob ? t.art : undefined, info: ok ? t.info : null, stored: ok });
+  }
   rank(); renderList(); await access(false);
 }
 function remove(t) {
-  if (!t || decks.some((d) => d.track === t)) return say('Take the track off the deck first.', true);
+  if (!t) return;
+  if (decks.some((d) => d.track === t)) return say('Take the track off the deck first.', true);
   for (const l of [tracks, queue]) if (l.includes(t)) l.splice(l.indexOf(t), 1);
   if (t.id) { Store.del('tracks', t.id); Store.del('waves', t.id); }
   selected = null; renderList();
@@ -493,7 +516,7 @@ function drawList() {
   // Only the visible rows exist, so big libraries stay fast.
   const box = document.querySelector('.scroll'), H = 28, first = Math.max(0, Math.floor(box.scrollTop / H) - 8), last = Math.min(rows.length, first + Math.ceil(box.clientHeight / H) + 18);
   const gap = (n) => { const tr = make('tr', { className: 'gap' }); tr.style.height = `${n * H}px`; return tr; };
-  $('reconnect').hidden = !tracks.some((t) => t.info && !usable(t)); $('remove').disabled = !selected;
+  $('reconnect').hidden = !tracks.some((t) => !t.bad && t.demo === undefined && !t.file && !t.granted); $('remove').disabled = !selected;
   $('tracklist').hidden = view !== 'history' || !log.length;
   $('list').replaceChildren(gap(first), ...rows.slice(first, last).map((t) => {
     const td = (...x) => make('td', {}, ...x), i = t.info, qi = queue.indexOf(t);
@@ -503,7 +526,7 @@ function drawList() {
     const key = td(i ? C.keyName(i.key) : '');
     if (i?.key && cur?.track !== t && cur?.track?.info?.key && C.keyClash(cur.track.info.key, 1, i.key, 1) <= 1) { key.className = 'fit'; key.title = 'Mixes well with the current track'; }
     tr.append(td(...decks.filter((d) => d.track === t).map((d) => make('span', { className: `id ${d.name.toLowerCase()}`, textContent: d.name }))), td(t.title), td(t.artist),
-      td(t.bad ? 'Can’t read' : !i ? '…' : C.steady(i) ? i.bpm.toFixed(1) : 'Free'), key, td(...(t.level ? [lvl] : [])), td(i ? fmt(i.duration) : ''),
+      td(t.bad ? (t.bad === true ? 'Can’t read' : t.bad) : !i ? '…' : C.steady(i) ? i.bpm.toFixed(1) : 'Free'), key, td(...(t.level ? [lvl] : [])), td(i ? fmt(i.duration) : ''),
       td(btn('A', 'Load to deck A', () => loadTo(A, t)), btn('B', 'Load to deck B', () => loadTo(B, t)), btn(qi < 0 ? 'Queue' : `Queued ${qi + 1}`, qi < 0 ? 'Play next in Automix' : 'Remove from queue', () => { qi < 0 ? queue.push(t) : queue.splice(qi, 1); refreshNext(); renderList(); })));
     tr.onclick = () => { selected = t; renderList(); };
     tr.ondblclick = () => loadIdle(t);
@@ -514,10 +537,12 @@ function drawList() {
 }
 const loadIdle = (t) => { const m = main(); loadTo(m ? other(m) : decks.find((d) => !d.track) ?? A, t); };
 async function loadTo(d, t) {
+  if (t.bad) return say(t.bad === 'Protected' ? `“${t.title}” is copy-protected and only plays in the app it came from.` : `Can’t read “${t.title}”.`, true);
+  if (t.info?.duration > LONGEST) return say('Tracks over 45 minutes don’t fit on a deck.', true);
   if (!usable(t)) return say(t.info ? 'Reconnect your music first.' : 'Still analyzing this track.', true);
   if (mix) return say('Wait for the transition to finish.', true);
   if (d.playing) return say(`Deck ${d.name} is playing. Load the other deck instead.`, true);
-  try { d.auto = false; await d.load(t); } catch { say(`Can’t read “${t.title}”.`, true); }
+  try { d.auto = false; await d.load(t); } catch { if (t.info) t.bad = true; say(`Can’t read “${t.title}”.`, true); renderList(); }
 }
 
 // ---------- automix ----------
@@ -533,10 +558,10 @@ function grabbed(d, k) { mix?.free.add(d.name + k); if (k === 'tempo' && mix) ma
 function refreshNext() { const m = main(); if (auto && !mix && m && queue.length) { const o = other(m); if (o.auto && o.track !== queue[0]) prepare(o); } }
 async function prepare(d) {
   if (preparing) return;
-  const cur = other(d), t = queue.shift() ?? C.pickNext(tracks.filter((x) => !x.bad && usable(x)), cur.track, cur.rate, recent, wanted(), cur.lock && d.lock);
+  const cur = other(d), t = queue.shift() ?? C.pickNext(tracks.filter(usable), cur.track, cur.rate, recent, wanted(), cur.lock && d.lock) ?? (cur.track && usable(cur.track) ? cur.track : null); // a library of one repeats
   if (!t) return;
   preparing = true;
-  try { if (await d.load(t)) d.auto = true; } catch { t.info = null; t.bad = true; say(`Can’t read “${t.title}”. Picking another track.`, true); }
+  try { if (await d.load(t)) d.auto = true; } catch { if (t.info) t.bad = true; say(`Can’t read “${t.title}”. Picking another track.`, true); }
   preparing = false; renderList();
 }
 function played(t) { history.unshift(t); log.push({ t, at: Date.now() }); recent.push(t); if (recent.length > Math.max(1, Math.floor(tracks.length * 0.6))) recent.shift(); }
@@ -584,7 +609,7 @@ function endMix(finished) {
   if (auto) prepare(from);
 }
 
-let ticks = 0;
+let ticks = 0, lastEnded = null;
 function tick() {
   ticks++;
   for (const d of decks) if (d.ease && d.playing && ticks % 4 === 0) { // drift back to the original tempo
@@ -593,10 +618,16 @@ function tick() {
   if (mix) driveMix();
   if (!auto || mix || preparing) return;
   const d = main();
-  if (!d) return;
+  if (!d) { // a track ran out before the next one was in
+    if (decks.some((x) => x.loading)) return;
+    const next = decks.find((x) => x.buffer && x.auto && x !== lastEnded) ?? decks.find((x) => x.buffer && x !== lastEnded);
+    if (!next) return void prepare(lastEnded ? other(lastEnded) : A);
+    next.flat(); setX(next === A ? 0 : 1); next.play(); played(next.track);
+    return;
+  }
   const o = other(d);
   if (o.loading) return; // someone is loading it by hand
-  if (!o.buffer || o.track === d.track) return void prepare(o);
+  if (!o.buffer || (o.track === d.track && !o.auto)) return void prepare(o);
   if (!d.loop && !d.slip && !o.playing && d.at() >= leaveAt(d) - 2 * d.rate) beginMix(d, o);
 }
 async function startAuto() {
@@ -611,6 +642,7 @@ async function startAuto() {
     if (!d.buffer) return setAuto(false);
     setX(d === A ? 0 : 1); d.play(); played(d.track);
   }
+  else if (!mix) setX(d === A ? 0 : 1);
   navigator.wakeLock?.request('screen').catch(() => {});
 }
 function mixNow() { const d = main(); if (d && !mix && other(d).buffer && !other(d).playing) { if (d.loop) d.setLoop(0); beginMix(d, other(d), true); } }
@@ -656,9 +688,9 @@ const padKey = (e) => { const i = '12347890'.indexOf(e.key); return i < 0 ? null
 addEventListener('keyup', (e) => { const p = padKey(e); if (p) p[0].padUp(p[1]); });
 addEventListener('blur', () => decks.forEach((d) => d.padsOff()));
 addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('audio').open || e.target.matches('input[type=search],select')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('audio').open || e.target.matches?.('input[type=search],select')) return;
   const pad = padKey(e); if (pad) return pad[0].padDown(pad[1], false);
-  const f = { q: () => A.cueKey(), w: () => A.toggle(), e: () => A.syncKey(), i: () => B.cueKey(), o: () => B.toggle(), p: () => B.syncKey(), m: mixNow, Delete: () => selected && remove(selected), Enter: () => selected && !e.target.matches('button') && loadIdle(selected) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  const f = { q: () => A.cueKey(), w: () => A.toggle(), e: () => A.syncKey(), i: () => B.cueKey(), o: () => B.toggle(), p: () => B.syncKey(), m: mixNow, Delete: () => selected && remove(selected), Enter: () => selected && !e.target.matches?.('button') && loadIdle(selected) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (f) f();
 });
 
@@ -719,14 +751,18 @@ function paint() {
   status(m);
   $('rec').textContent = rec.on ? `Stop ${fmt((Date.now() - rec.at) / 1000)}` : 'Record'; $('rec').setAttribute('aria-pressed', !!rec.on);
 }
+// The system can stop our audio, for example when the sound card is unplugged.
+const stalled = () => ctx.state !== 'running' && decks.some((d) => d.playing);
+for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { if (stalled()) ctx.resume(); }, true);
 const STYLE = { blend: 'Blending', filter: 'Filtering', echo: 'Echoing' };
 function status(m) {
   const st = $('status'), show = performance.now() < notice.until;
   let text = '';
-  if (show) text = notice.text;
+  if (stalled()) text = 'Audio stopped. Click anywhere to bring it back.';
+  else if (show) text = notice.text;
   else if (mix) text = `${STYLE[mix.kind]} into ${mix.to.track.title}`;
   else if (auto && m && other(m).buffer) text = `Next: ${other(m).track.title}, in ${fmt((leaveAt(m) - m.at()) / m.rate)}`;
-  st.classList.toggle('bad', show && notice.bad);
+  st.classList.toggle('bad', stalled() || (show && notice.bad));
   if (st.textContent !== text) { st.textContent = text; st.title = text; }
 }
 const vu = new Float32Array(1024);
