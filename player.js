@@ -135,7 +135,7 @@ function SeguePlayer() {
     }
     process(_, [out]) {
       const n = out[0].length;
-      if (this.last >= 0 && currentFrame !== this.last + n) currentFrame > this.last ? this.skips++ : this.repeats++;
+      if (this.last >= 0 && currentFrame !== this.last + n) { currentFrame > this.last ? this.skips++ : this.repeats++; if (this.voices.length && currentFrame - (this.told ?? -1e9) > sampleRate) { this.told = currentFrame; this.port.postMessage({ late: true }); } }
       this.last = currentFrame;
       // A busy computer can skip blocks. Move on as if they had played, or the decks would drift apart.
       // The same goes for commands that arrive late.

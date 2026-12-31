@@ -23,17 +23,15 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 - **Drops on time**: when a track has a clear drop, it lands as the old track leaves.
 - **No dead weight**: talking, film scenes and long ambient intros are skipped, at both ends of a track. *Start at* decides whether the next track comes in at its beginning, its first beat or its best part.
 - **Its own sense of time**: a track stays while it burns and leaves where the energy falls, not after a fixed number of seconds. The top bar says what comes next, when and why.
-- **Tricks**, picked to suit the pair and never the same one three times in a row:
-  - *Blend*: a long mix with a bass swap.
-  - *Filter*: the old track leaves through a filter, for keys that clash.
-  - *Double drop*: both drops land on the same beat.
-  - *Hook*: a few words are lifted out of the old song and repeated over the groove of the new one.
-  - *Loop*: a loop gets shorter and shorter, then the new track drops.
-  - *Drum bridge*: drums carry the floor from one tempo to another, for tracks too far apart to match.
-  - *Wash*: the old track dissolves into a big room, for songs without a steady beat.
-  - *Opening filter*, *underwater fade*, *bassline first*, *pumping fade* and *flanger sweep*: five more ways to melt one track into the next.
-  - *Beat chop*: cutting between both tracks on the beat.
-  - *Echo*, *backspin*, *stutter*, *scratch* and *slam*: quick ways out, straight into the drop.
+- **Nearly fifty transitions**, chosen by tempo, key and energy, with a long memory so they keep changing. The faders never carry a mix; bass, voices, filters, rhythm and drops do. The whole book is in `moves.js`:
+  - *Classics*: long blend, filter sweep, double drop, echo out, reverb wash.
+  - *Gentle*: part by part, long ride, bassline first, voice first, trading voices, opening filter, underwater, tunnel, reverb swell, echo throws.
+  - *Tension*: swap on the drop, no bass then drop, both up then drop, breakdown then drop, filter to the drop.
+  - *Rhythm*: pumping, gated entrance and exit, wobble, crush, flanger, drums on top, beat chop.
+  - *Its words over the new beat*: a few words are lifted out of the old song and repeated over the new groove.
+  - *Drum bridge*: drums carry the floor from one tempo to another.
+  - *Cuts*: backspin, brake, scratch, chirp, reverse, slam, snare roll, a beat of silence, dub echo and more.
+
 - **A band**: drums, hand percussion, risers, impacts and a low drone in the key of the track, made in code and locked to the beat. *Style* sets how much of it you hear: Smooth, Club or Wild.
 - **Smooth joints**: the two grooves are compared and locked accent to accent, keys are matched by moving a track by a semitone, tempos meet half way before the mix, voices trade places instead of singing over each other, loudness is evened out, and live drummers are followed beat by beat.
 

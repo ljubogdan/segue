@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../core.js');
+const M = require('../moves.js');
 const Brain = require('../brain.js')(C);
 
 // A track described by its shape: one number per 16 beats.
@@ -41,15 +42,15 @@ test('a drum bridge glides from one tempo to the other', () => {
 test('keeps changing tricks and respects the style', () => {
   let seed = 3; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647, recent = [], kinds = new Set();
   for (let i = 0; i < 40; i++) { const m = ask({ a: track(124, [...CLUB, 1, 1]), b: track(122, CLUB, { root: 4, minor: true }), recent, chance: [r(), r(), r()], energy: 7 }); recent.push(m.kind); kinds.add(m.kind); assert.ok(!(recent.at(-2) === m.kind && recent.at(-3) === m.kind), 'three in a row: ' + recent.slice(-3)); }
-  assert.ok(kinds.size >= 6, [...kinds].join());
-  for (let i = 0; i < 40; i++) { const m = ask({ style: 'clean', chance: [r(), r(), r()], b: track(80 + i * 2, CLUB) }); assert.ok(['blend', 'filter', 'echo', 'wash', 'rise', 'submerge', 'bass'].includes(m.kind) && !m.band.length, m.kind); }
+  assert.ok(kinds.size >= 12, [...kinds].join());
+  for (let i = 0; i < 40; i++) { const m = ask({ style: 'clean', chance: [r(), r(), r()], b: track(80 + i * 2, CLUB) }); assert.ok((['blend', 'filter', 'echo', 'wash'].includes(m.kind) || M[m.kind]?.soft) && !m.band.length, m.kind); }
 });
 test('every plan and every note is playable', () => {
   let seed = 11; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pick = (x) => x[Math.floor(r() * x.length)];
   for (let i = 0; i < 20000; i++) {
     const shape = () => Array.from({ length: Math.floor(r() * 24) }, () => 0.2 + 0.8 * r()), make = () => { const t = track(60 + r() * 130, shape(), r() < 0.2 ? null : { root: Math.floor(r() * 12), minor: r() < 0.5 }); if (r() < 0.15) t.confidence = 1; if (!t.parts.length) Object.assign(t, { duration: 1 + r() * 20 }, { end: 1, out: 1, outro: 1 }); return t; };
     const a = make(), b = make(), aRate = 0.93 + r() * 0.14, now = r() * 500, entered = r() * a.duration * 0.5, style = pick(['clean', 'club', 'wild']), soon = r() < 0.3, aPos = r() * a.duration;
-    const m = Brain.nextMove({ a, b, entered, aRate, levelA: 1 + r() * 9, levelB: 1 + r() * 9, energy: 1 + r() * 9, style, recent: [pick(['blend', 'loop'])], maxPlay: pick([null, null, Infinity, 45]), beats: pick([null, 16, 64]), chance: [r(), r(), r()], now: soon, wish: pick([null, null, 'loop', 'bridge', 'double', 'echo', 'wash', 'chop', 'pump', 'rise', 'slam', 'scratch', 'stutter']) });
+    const m = Brain.nextMove({ a, b, entered, aRate, levelA: 1 + r() * 9, levelB: 1 + r() * 9, energy: 1 + r() * 9, style, recent: [pick(['blend', 'loop'])], maxPlay: pick([null, null, Infinity, 45]), beats: pick([null, 16, 64]), chance: [r(), r(), r()], now: soon, wish: r() < 0.6 ? pick(Object.keys(M)) : pick([null, null, 'loop', 'bridge', 'double', 'echo', 'wash', 'chop', 'pump', 'rise', 'slam', 'scratch', 'stutter']) });
     assert.ok(Number.isFinite(m.leave) && m.leave <= a.duration + 0.01, JSON.stringify(m)); if (soon) { m.leave = aPos; m.now = true; }
     const p = Brain.planMove(m, { a, aPos, aRate, b, now, lock: r() < 0.5 }), what = JSON.stringify([i, m.kind, { ...p, times: p.times.length }, aPos, a.duration, b.duration]);
     for (const k of ['when', 'dur', 'bStart', 'bPos', 'bRate', 'hold']) assert.ok(Number.isFinite(p[k]), k + ' ' + what);
@@ -68,5 +69,25 @@ test('touches stay inside the track and out of the way', () => {
 test('a wish is carried out as itself', () => {
   for (const [kind, bpm] of [['loop', 125], ['loop', 90], ['hook', 125], ['chop', 125], ['spin', 90], ['slam', 90], ['stutter', 125], ['scratch', 125], ['bridge', 90], ['wash', 90], ['rise', 125]]) {
     const a = track(124, CLUB), b = track(bpm, CLUB), m = ask({ a, b, wish: kind }); assert.equal(m.kind, kind); assert.equal(Brain.planMove(m, { a, aPos: m.leave - 1, aRate: 1, b, now: 0, lock: true }).kind, kind);
+  }
+});
+
+test('the book: every recipe is complete, distinct and tidy at both ends', () => {
+  const s = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); }, seen = new Map(); assert.ok(Object.keys(M).length >= 36, String(Object.keys(M).length));
+  for (const [name, r] of Object.entries(M)) {
+    assert.ok(r.label && r.w > 0 && r.energy[0] < r.energy[1] && ['fade', 'cut'].includes(r.type), name);
+    const shape = JSON.stringify([r.hand, r.slice, r.gate, r.sound, r.drums, r.beats, [0.1, 0.3, 0.45, 0.55, 0.7, 0.9].map((u) => r.do?.(u, s))]); assert.ok(!seen.has(shape), `${name} is the same as ${seen.get(shape)}`); seen.set(shape, name);
+    for (let u = 0; u <= 1.0001; u += 0.01) { const h = r.do?.(u, s) ?? {}; for (const v of [h.x ?? 0, h.swap ?? 0, h.send ?? 0, h.jet ?? 0, h.crush ?? 0, h.wob ?? 0]) assert.ok(v >= -1e-9 && v <= 1 + 1e-9, `${name} at ${u}`); for (const side of [h.from, h.to]) for (const k in side ?? {}) assert.ok(['low', 'mid', 'high', 'filter'].includes(k) && Math.abs(side[k]) <= 1, `${name} ${k}`); }
+    if (r.type === 'fade') { const a = r.do(0, s), b = r.do(1, s); assert.ok(a.x < 0.01 && b.x > 0.99, name + ' crossfader'); assert.ok(Object.values(b.to ?? {}).every((v) => Math.abs(v) < 0.01), name + ' leaves the new track altered'); if (name !== 'chop') assert.ok(a.swap < 0.05 && b.swap > 0.99, name + ' bass'); }
+  }
+});
+
+test('no transition is just one track fading down and the other up', () => {
+  const s = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+  for (const [name, r] of Object.entries(M)) if (r.type === 'fade' && !r.words) {
+    for (let u = 0.25; u <= 0.7; u += 0.05) assert.ok(Math.abs(r.do(u, s).x - 0.5) < 0.01, `${name}: a fader is moving in the middle, at ${u.toFixed(2)}`);
+    if (r.gate === 'chop') continue;
+    const mid = r.do(0.5, s), knobs = (u) => { const h = r.do(u, s); return [h.swap, h.send, h.wash, h.jet, h.crush, h.wob, ...['low', 'mid', 'high', 'filter'].flatMap((k) => [h.from?.[k], h.to?.[k]])].map((v) => v ?? 0); };
+    const moved = knobs(0.12).filter((v, i) => Math.abs(v - knobs(0.88)[i]) > 0.15).length; assert.ok(moved + (r.gate || r.drums ? 1 : 0) >= 3 || r.beats === 64, `${name}: too little happens besides the faders (${moved})`);
   }
 });
