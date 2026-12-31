@@ -299,7 +299,7 @@ class Deck {
     if (!this.playing) return this.pos;
     let a = this.anchors[0];
     for (const x of this.anchors) if (x.t <= t) a = x;
-    let p = a.p + Math.max(0, t - a.t) * a.r;
+    let p = a.p + Math.max(-0.1, t - a.t) * a.r; // a jump lands a few ms from now
     if (this.loop && p > this.loop.to) p = this.loop.from + (p - this.loop.from) % (this.loop.to - this.loop.from);
     return Math.min(p, this.buffer.duration);
   }
@@ -368,7 +368,7 @@ function setX(v) {
 const main = () => { const p = decks.filter((d) => d.playing); return p.length === 2 ? (xf < 0.5 ? A : B) : p[0] ?? null; };
 
 // ---------- library ----------
-const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 2;
+const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 3;
 const usable = (t) => t.info && (t.demo !== undefined || t.file || t.granted);
 async function fileOf(t) { return t.file ?? t.handle.getFile(); }
 async function decode(track, rate, buf) {

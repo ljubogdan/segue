@@ -122,3 +122,18 @@ test('grid edits', () => {
   C.shiftGrid(t, 0.01); assert.ok(phaseErr(C.downbeatAfter(t, 30) - bar / 4 - 0.01, bar) < 0.01);
   C.setTempo(t, 124.8, 0); assert.ok(Math.abs(t.bpm - 124) < 0.05);
 });
+
+test('a breakdown is not the outro', () => {
+  const x = groove(124, { k: 'x...', s: '....x.......x...', h: '..x.', b: '..x...x...x...x.' }, { bars: 64 }), bar = 240 / 124;
+  const quieter = (from, to, g) => { for (let i = Math.round((0.2 + from * bar) * C.RATE); i < (0.2 + to * bar) * C.RATE && i < x.length; i++) x[i] *= g; };
+  quieter(40, 48, 0.2); quieter(56, 65, 0.4);
+  assert.ok(Math.abs((C.analyze(x).outro - 0.2) / bar - 56) < 0.1, `outro at bar ${(C.analyze(x).outro - 0.2) / bar}`);
+});
+
+test('a drifting drummer is followed, a click track is not second-guessed', () => {
+  const x = groove(120, { k: 'x...', h: '..x.' }, { bars: 60 }), wobble = (s) => s + 0.03 * Math.sin(s / 14);
+  assert.equal(C.analyze(x).drifts, false);
+  const y = Float32Array.from(x, (_, i) => { const p = wobble(i / C.RATE) * C.RATE, j = Math.floor(p); return (x[j] ?? 0) + (p - j) * ((x[j + 1] ?? 0) - (x[j] ?? 0)); }), t = C.analyze(y);
+  assert.equal(t.drifts, true);
+  for (const at of [22, 44, 66, 88]) { const b = C.beatNear(t, at).time; assert.ok(phaseErr(wobble(b) - 0.2, 0.5) < 0.02, `${at}s off by ${phaseErr(wobble(b) - 0.2, 0.5)}`); }
+});

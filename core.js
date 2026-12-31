@@ -47,7 +47,7 @@ function DJCore() {
     const lo = rise(low), hi = rise(high), kick = top(lo), snare = Math.max(top(hi), kick * 0.5);
     const hits = lo.map((v, i) => Math.min(1, v / kick) + 1.3 * Math.min(1, hi[i] / snare));
     const rough = fold({ ...out, onset: hits }, 0, out.duration).phase, g = fold(out, 0, out.duration, rough, 0.1);
-    out.anchor = g.phase; out.confidence = g.contrast;
+    out.anchor = g.phase; out.confidence = g.contrast; out.drifts = drifts(out);
 
     const isLoud = (i) => full[i] > loud * 0.25;
     let s = 0, t = n - 1; while (s < n && !isLoud(s)) s++; while (t > s && !isLoud(t)) t--;
@@ -112,11 +112,14 @@ function DJCore() {
     const score = new Array(8).fill(0);
     for (let i = t.down + 4, bar = 1; i + 8 <= beats; i += 4, bar++) for (const v of [L, F]) score[bar % 8] += (avg(v, i, i + 8) - avg(v, i - 8, i)) ** 2;
     t.phrase = score.indexOf(Math.max(...score));
+    const level = (i) => avg(L, i, i + 16) + avg(F, i, i + 16);
+    // The outro starts where the energy drops for good. A breakdown comes back up, so it doesn't count.
+    const stays = (i) => { for (let j = i; j + 16 <= beats && t.anchor + j * P < t.end - 4 * P; j += 16) if (level(j) > 0.85 * level(i - 16)) return false; return true; };
     let up = 0.12, fall = 0.12;
     for (let i = t.down + t.phrase * 4; i < beats; i += 32) {
-      const at = t.anchor + i * P, d = avg(L, i, i + 16) + avg(F, i, i + 16) - avg(L, i - 16, i) - avg(F, i - 16, i);
+      const at = t.anchor + i * P, d = level(i) - level(i - 16);
       if (i >= 16 && at < t.duration * 0.4 && d > up) { up = d; t.drop = at; }
-      if (at > t.duration * 0.6 && at < t.end - 16 * P && -d > fall) { fall = -d; t.outro = at; }
+      if (at > t.duration * 0.6 && at < t.end - 16 * P && -d > fall && stays(i)) { fall = -d; t.outro = at; }
     }
   }
 
@@ -177,9 +180,17 @@ function DJCore() {
 
   const steady = (t) => t.bpm > 0 && t.confidence > 2;
 
+  // Does the beat wander off the grid? Most tracks are made to a click and don't, and there the grid
+  // is more exact than anything measured in a breakdown.
+  function drifts(t) {
+    const P = 60 / t.bpm, off = [];
+    for (let s = 0; s + 16 < t.duration; s += 8) { const f = fold(t, s, s + 16, t.anchor, 0.2); if (f.contrast > 3) { const d = Math.abs(f.phase - t.anchor); off.push(Math.min(d, P - d)); } }
+    return off.sort((a, b) => a - b)[Math.floor(off.length * 0.75)] > 0.015;
+  }
+
   // Nearest beat, corrected locally for tracks that drift a little.
   function beatNear(t, pos) {
-    const P = 60 / t.bpm, f = t.manual ? null : fold(t, pos - 8, pos + 8, t.anchor, 0.2), ph = f?.contrast > 2 ? f.phase : t.anchor;
+    const P = 60 / t.bpm, f = t.manual || !t.drifts ? null : fold(t, pos - 8, pos + 8, t.anchor, 0.2), ph = f?.contrast > 2 ? f.phase : t.anchor;
     const time = ph + Math.round((pos - ph) / P) * P;
     const i = Math.round((time - t.anchor) / P) - t.down;
     return { time, inBar: ((i % 4) + 4) % 4 };
