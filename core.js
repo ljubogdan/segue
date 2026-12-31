@@ -270,7 +270,7 @@ function DJCore() {
 
   // The track as seen from where it should come in: 'start', 'beat' or 'best'.
   function entry(t, mode) {
-    if (mode === 'start') return { ...t, drop: t.start };
+    if (mode === 'start') return { ...t, drop: t.start, fixed: true }; // exactly there, as asked
     const start = t.in ?? t.start;
     return { ...t, start, drop: mode === 'best' ? t.best ?? start : start };
   }
@@ -393,6 +393,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, loudAt, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, loudAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

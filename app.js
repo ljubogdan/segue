@@ -96,6 +96,7 @@ const MODES = {
   FX: [['Echo', 'Hold for echo'], ['Reverb', 'Hold for reverb'], ['Flanger', 'Hold for flanger'], ['Gate', 'Hold for a beat gate'], ['Roll 1', 'Hold to repeat one beat'], ['Roll ½', 'Hold to repeat half a beat'], ['Roll ¼', 'Hold to repeat a quarter beat'], ['Roll ⅛', 'Hold to repeat an eighth of a beat']],
   Vinyl: [['Scratch', 'Hold to scratch, on the beat'], ['Chirp', 'Hold for quick chirp scratches'], ['Spin', 'Spin the record back'], ['Brake', 'Slow the record to a stop'], ['Reverse', 'Hold to play backwards'], ['Stutter', 'Hold to repeat a tiny slice'], ['Crush', 'Hold for a crushed, lo-fi sound'], ['Wobble', 'Hold for a wobbling filter']],
   Band: [['Kick', 'Hold for a kick drum on the beat'], ['Tops', 'Hold for claps, shakers and hats'], ['Perc', 'Hold for hand percussion'], ['Roll', 'Hold for a snare roll'], ['Riser', 'Hold to build up'], ['Impact', 'One big hit'], ['Horn', 'Air horn'], ['Siren', 'Siren']],
+  Players: [['Accordion', 'Hold for an accordion that follows the song'], ['Brass', 'Hold for a brass section'], ['Guitar', 'Hold for a strumming guitar'], ['Piano', 'Hold for a piano'], ['Strings', 'Hold for strings'], ['Solo', 'Hold for a clarinet solo over the chords'], ['Drums', 'Hold for hand drums that suit the song'], ['Fill', 'A drum fill into the next bar']],
   Grid: [['÷ 2', 'Halve the tempo'], ['× 2', 'Double the tempo'], ['Tap', 'Tap along to set the tempo'], ['Bar 1', 'The bar starts here'], ['− 5 ms', 'Move the grid earlier'], ['+ 5 ms', 'Move the grid later'], ['½ beat', 'Move the grid half a beat'], ['Reset', 'Back to the detected grid']],
 };
 const hall = (() => { // reverb tail: decaying stereo noise
@@ -210,7 +211,7 @@ class Deck {
       persist(t); this.label();
     } else if (this.mode === 'FX') this.fx(i, true);
     else if (this.mode === 'Vinyl') this.touch(i, true);
-    else if (this.mode === 'Band') this.jam(i, true);
+    else if (this.mode === 'Band') this.jam(i, true); else if (this.mode === 'Players') this.sitIn(i, true);
     else {
       if (!this.hands()) return;
       info.found ??= { bpm: info.bpm, anchor: info.anchor, down: info.down, confidence: info.confidence };
@@ -228,7 +229,7 @@ class Deck {
       persist(t, true); this.label();
     }
   }
-  padUp(i) { if (this.mode === 'FX') this.fx(i, false); else if (this.mode === 'Vinyl') this.touch(i, false); else if (this.mode === 'Band') this.jam(i, false); }
+  padUp(i) { if (this.mode === 'FX') this.fx(i, false); else if (this.mode === 'Vinyl') this.touch(i, false); else if (this.mode === 'Band' || this.mode === 'Players') this.jam(i, false); }
   padsOff() { for (const i of [...this.touched]) this.touch(i, false); for (const i of [...(this.held ?? [])]) this.fx(i, false); for (const i of [...this.jams.keys()]) this.jam(i, false); }
   // A copy of the audio between two positions, for the voice.
   slice(from, to) { const sr = ctx.sampleRate; return new Promise((ok) => { this.pieces = []; this.onCut = ok; this.node.port.postMessage({ cut: [Math.round(from * sr), Math.round(to * sr)] }); }); }
@@ -245,14 +246,23 @@ class Deck {
   }
   // The band under your fingers, locked to this deck's beat.
   jam(i, on) {
-    if (!on) { const p = this.jams.get(i); this.jams.delete(i); this.ui.pads[i].classList.remove('held'); if (i < 5) band.stop(p); return; }
+    if (!on) { const p = this.jams.get(i); this.jams.delete(i); this.ui.pads[i].classList.remove('held'); if (p && !p.whole) band.stop(p); return; }
     if (this.jams.has(i)) return;
     const now = ctx.currentTime, bpm = this.bpm || 120, P = 60 / bpm, t = this.track.info, voice = this.voice;
     const near = this.playing && this.bpm ? C.beatNear(t, this.at()) : { time: this.at(), inBar: 0 }, first = now + (near.time - this.at()) / this.rate;
     const skip = first < now - 0.01 ? 1 : 0, bar = near.inBar, times = Array.from({ length: 200 }, (_, k) => first + (k - bar) * P), from = bar + skip;
     const name = ['kick', 'tops', 'perc', 'roll'][i], line = (n, to = 190) => Brain.pattern(n, times, from, to, 0.9);
     const notes = i === 1 ? [...line('tops'), ...line('claps')].sort((x, y) => x.t - y.t) : name ? line(name, i === 3 ? from + 16 : 190) : i === 4 ? [{ t: now, len: times[from + 16] - now, sound: 'riser', gain: 0.8 }] : [{ t: now, sound: ['impact', 'horn', 'siren'][i - 5], gain: 1 }];
-    this.ui.pads[i].classList.add('held'); this.jams.set(i, band.play(notes, { check: () => this.voice === voice }));
+    this.ui.pads[i].classList.add('held'); const part = band.play(notes, { check: () => this.voice === voice }); part.whole = i > 4; this.jams.set(i, part);
+  }
+  // The players under your fingers, on the chords of whatever is playing.
+  sitIn(i, on) {
+    const t = this.track?.info; if (!on || this.jams.has(i) || !this.playing || !this.bpm) return;
+    if (i < 6 && !((t.ear?.key || t.ear?.clear) && this.lock)) return say(this.lock ? 'The chords of this track aren’t clear enough to play along.' : 'Turn on Key lock, so the band stays in tune.', true);
+    const now = ctx.currentTime, P = 60 / t.bpm, at = this.at(now), near = C.beatNear(t, at), bars = near.time - near.inBar * P, n = i === 7 ? 4 : 128, voice = this.voice, times = Array.from({ length: n + 1 }, (_, k) => now + (bars + k * P - at) / this.rate);
+    const moment = { at: bars, beats: n, kind: i === 5 ? 'answer' : i === 6 ? 'drums' : i === 7 ? 'fill' : 'comp', player: ['accordion', 'brass', 'guitar', 'piano', 'strings', 'clarinet'][i] };
+    const part = band.play(Brain.touchNotes(moment, times, t, this.shift, Math.floor(now)).filter((x) => x.t > now - 0.02), { check: () => this.voice === voice, gain: 0.9 });
+    part.whole = i === 7; this.ui.pads[i].classList.add('held'); this.jams.set(i, part);
   }
   fx(i, on) {
     this.held ??= new Set();
@@ -394,7 +404,7 @@ class Deck {
 }
 
 const tracks = [], recent = [], queue = [], history = [], log = [];
-const MOVES = SegueMoves(), Brain = SegueBrain(C, MOVES), band = new SegueBand(ctx, master);
+const MOVES = SegueMoves(), Brain = SegueBrain(C, MOVES, SegueEar()), band = new SegueBand(ctx, master);
 let xf = 0, auto = false, mix = null, preparing = false, dragged = null, selected = null, view = 'all', sort = { by: null, dir: 1 };
 const A = new Deck('A'), B = new Deck('B'), decks = [A, B];
 const other = (d) => (d === A ? B : A);
@@ -408,7 +418,7 @@ function setX(v) {
 const main = () => { const p = decks.filter((d) => d.playing && d.track); return p.length === 2 ? (xf < 0.5 ? A : B) : p[0] ?? null; };
 
 // ---------- library ----------
-const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 5;
+const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 6;
 const LONGEST = 45 * 60; // seconds; a decoded hour takes over a gigabyte
 const usable = (t) => t.info && !t.bad && t.info.duration <= LONGEST && (t.demo !== undefined || t.file || t.granted);
 async function fileOf(t) { return t.file ?? t.handle.getFile(); }
@@ -444,8 +454,9 @@ async function hydrate(t) { if (!t.info.full) { const w = await Store.get('waves
 function release(t) { if (t.stored && !decks.some((d) => d.track === t)) for (const k of HEAVY) delete t.info?.[k]; }
 // Analysis uses most of the processor cores, each with its own worker.
 const LANES = clamp((navigator.hardwareConcurrency || 4) - 2, 1, 6);
-const workerUrl = URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})(),V=(${SegueVoice.toString()})();
-onmessage=({data:{id,x,demo,sr,alac,sing}})=>{try{const r=sing?V.hook(...sing):alac?L.decode(alac):x?C.analyze(C.mono(x)):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' }));
+const workerUrl = URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})(),V=(${SegueVoice.toString()})(),E=(${SegueEar.toString()})();
+const hear=(x)=>{const t=C.analyze(C.mono(x));t.ear=E.listen(x,t,C.RATE);return t;};
+onmessage=({data:{id,x,demo,sr,alac,sing}})=>{try{const r=sing?V.hook(...sing):alac?L.decode(alac):x?hear(x):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' }));
 // Analysis blocks a worker for a while, so the clock gets its own.
 const clock = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),50)"], { type: 'text/javascript' })));
 clock.onmessage = () => tick();
@@ -657,16 +668,16 @@ function played(t) { history.unshift(t); log.push({ t, at: Date.now() }); recent
 // The next move, decided as soon as both tracks are known and kept until something changes.
 const tuned = (d) => { const i = d.track?.info; return d.shift && i?.key ? { ...i, key: { ...i.key, root: (i.key.root + d.shift + 12) % 12 } } : i; }; // the track in the key it is playing in
 let plan = null, wish = null, lastTouch = null;
-const kinds = [];
+const kinds = [], players = []; // what was played lately, and who sat in
 function move(d = main(), soon = false) {
   const o = d && other(d), a = d?.track?.info;
   if (!a || !d.buffer) return null;
   const b = o.buffer && !o.playing && o.track?.info?.onset ? C.entry(o.track.info, enter()) : null;
-  const key = [d.voice && d.track.title, d.entered, b && o.track.title, a.bpm, b?.bpm, d.rate.toFixed(2), d.lock, o.lock, $('maxplay').value, $('beats').value, enter(), $('energy').value, $('style').value, kinds.length, wish, soon].join('|');
+  const key = [d.voice && d.track.title, d.entered, b && o.track.title, a.bpm, b?.bpm, d.rate.toFixed(2), d.lock, o.lock, $('maxplay').value, $('beats').value, enter(), $('energy').value, $('style').value, $('band').value, kinds.length, wish, soon].join('|');
   if (plan?.key === key && plan.a === a) return plan;
   const chance = plan?.a === a && plan.to === (b && o.track) ? plan.chance : [Math.random(), Math.random(), Math.random()];
   const base = { entered: d.entered, aRate: d.rate, energy: wanted(), maxPlay: maxPlay(), beats: beats(), chance };
-  const m = b ? Brain.nextMove({ ...base, a: tuned(d), b, lock: d.lock && o.lock, levelA: d.track.level, levelB: o.track.level, style: $('style').value, recent: kinds, now: soon, wish }) : { kind: null, leave: Brain.leave(a, { ...base, level: d.track.level, wiggle: chance[0] * 2 - 1, beats: beats() ?? 32 }).at };
+  const m = b ? Brain.nextMove({ ...base, a: tuned(d), b, lock: d.lock && o.lock, levelA: d.track.level, levelB: o.track.level, style: $('style').value, band: $('band').value, lately: players, recent: kinds, now: soon, wish }) : { kind: null, leave: Brain.leave(a, { ...base, level: d.track.level, wiggle: chance[0] * 2 - 1, beats: beats() ?? 32 }).at };
   return (plan = { ...m, key, a, to: b && o.track, chance });
 }
 const leaveAt = (d) => move(d)?.leave ?? Infinity;
@@ -693,7 +704,7 @@ async function singAlong(m, clip, rate, shift) {
 function beginMix(from, to, soon) {
   const own = to.track.info, a = tuned(from), b = C.entry(own, enter()), now = ctx.currentTime, aPos = from.at(now);
   const m = { ...move(from, soon) }; if (m.kind === 'hook' && !(hook?.track === from.track && hook.clip && from.lock)) m.kind = 'blend'; if (soon) { m.now = true; m.leave = aPos; }
-  const p = Brain.planMove(m, { a, aPos, aRate: from.rate, b, now, lock: from.lock && to.lock });
+  const p = Brain.planMove(m, { a, aPos, aRate: from.rate, b, now, lock: from.lock && to.lock, shiftA: from.shift });
   band.stop(); from.ease = false; from.aim = 0;
   to.shift = m.shift ?? 0;
   // Ride the gain, so the new track comes out as loud as the old one goes in.
@@ -705,7 +716,7 @@ function beginMix(from, to, soon) {
   to.play(p.bStart, p.bPos); to.entered = p.bPos;
   if (p.kind === 'echo' || MOVES[p.kind]?.type === 'cut') from.stopAt(p.bStart);
   for (const h of p.hand ?? []) from.hand(h.type, h.at, h.len, h.slice); // cut exactly on the drop
-  kinds.push(p.kind);
+  kinds.push(p.kind); if (m.player) players.push(m.player);
   mix = { ...p, from, to, x0: from === A ? 0 : 1, free: new Set(), step: 0, volume: from.ui.c.volume.value };
   if (MOVES[p.kind]?.gate) cutUp(mix, MOVES[p.kind].gate);
   if (p.kind === 'hook') singAlong(mix, hook.clip, from.rate, from.shift).catch(() => {});
@@ -747,14 +758,9 @@ function driveMix() {
     glide(m.from.wash.gain, 1.1 * s(p / 0.4)); put(m.from, 'low', -s((p - 0.25) / 0.2)); put(m.from, 'filter', 0.35 * s(p / 0.5)); put(m.from, 'volume', m.volume * (1 - s((p - 0.47) / 0.2))); slide(0.5 * s(p / 0.3) + 0.5 * s((p - 0.8) / 0.2)); return;
   }
   if (m.synced && (m.from.track.info.drifts || m.to.track.info.drifts) && m.from.playing && m.to.playing && now > m.bStart && now > (m.check ?? 0)) follow(m, now);
-  if (MOVES[m.kind]) { // straight from the book
-    const r = MOVES[m.kind], h = r.do?.(p, s) ?? {}, over = h.swap ?? 0;
-    slide(h.x ?? 0.5 * s(p));
-    for (const [d, own, side] of [[m.from, h.from, -over], [m.to, h.to, over - 1]]) {
-      if (r.type === 'cut' && d === m.to) continue;
-      put(d, 'low', m.kind === 'chop' ? 0 : Math.min(r.type === 'cut' ? 0 : side, own?.low ?? 0));
-      for (const k of ['mid', 'high', 'filter']) put(d, k, own?.[k] ?? 0);
-    }
+  if (MOVES[m.kind] || ['blend', 'filter', 'double'].includes(m.kind)) {
+    const h = Brain.hands(m, p); slide(h.x);
+    for (const k of ['low', 'mid', 'high', 'filter']) { put(m.from, k, h.from[k]); if (MOVES[m.kind]?.type !== 'cut') put(m.to, k, h.to[k]); }
     return effects(m.from, h);
   }
   if (m.kind === 'loop') { put(m.from, 'filter', 0.62 * s((p - 0.35) / 0.65)); put(m.from, 'low', -s((p - 0.6) / 0.2)); glide(m.from.send.gain, 0.6 * s((p - 0.85) / 0.15)); slide(0.5 * s(p)); return; }
@@ -764,13 +770,6 @@ function driveMix() {
     if (q >= 1 && m.from.playing) m.from.pause();
     slide(0.5 * s(p)); return;
   }
-  const swap = s((p - (m.kind === 'double' ? 0.48 : 0.44)) / (m.kind === 'double' ? 0.04 : 0.12)); // the bass changes hands over about four beats
-  put(m.from, 'low', -swap); put(m.to, 'low', swap - 1);
-  if (m.kind === 'double') { put(m.from, 'mid', -0.35 * swap); put(m.to, 'mid', -0.4 * (1 - swap)); slide(p < 0.5 ? 0.5 * s(p / 0.2) : 0.5 + 0.5 * s((p - 0.68) / 0.32)); put(m.from, 'filter', 0.6 * s((p - 0.75) / 0.25)); }
-  else if (m.kind === 'blend') {
-    slide(0.5 * s(p / 0.22) + 0.5 * s((p - 0.64) / 0.36)); // the faders only open the door and close it
-    put(m.from, 'high', -0.4 * s((p - 0.5) / 0.3)); put(m.from, 'filter', 0.5 * s((p - 0.6) / 0.4));
-  } else { slide(0.5 * s(p / 0.22) + 0.5 * s((p - 0.64) / 0.36)); put(m.from, 'mid', -0.7 * s(p / 0.5)); put(m.from, 'filter', 0.85 * s(p)); }
 }
 // Live drummers wander. Keep the new track on their beat with tiny speed changes, like a hand on the platter.
 function follow(m, now) {
@@ -800,13 +799,14 @@ function meet(d, o) {
 }
 // Between mixes: a riser into the next drop, or some percussion where the track sounds thin.
 function touchUp(d) {
-  if (lastTouch?.voice !== d.voice) lastTouch = { voice: d.voice, list: Brain.touches(d.track.info, d.at(), leaveAt(d), $('style').value, plan?.chance[2] ?? 0.5) };
+  if (lastTouch?.voice !== d.voice) lastTouch = { voice: d.voice, list: Brain.touches(d.track.info, d.at(), leaveAt(d), $('style').value, plan?.chance[2] ?? 0.5, { level: $('band').value, lately: players, tuned: d.lock }) };
   const t = lastTouch.list[0], pos = d.at(), P = d.bpm ? 60 / d.track.info.bpm : 0;
   if (!t || !P || pos < t.at - 0.4) return;
   lastTouch.list.shift(); if (pos > t.at + 0.05) return;
   const now = ctx.currentTime, voice = d.voice, times = Array.from({ length: t.beats + 1 }, (_, k) => now + (t.at + k * P - pos) / d.rate), end = times[t.beats];
   if (t.kind === 'stutter') return d.hand('stutter', times[0], end - times[0], P / d.rate / 4);
-  band.play(t.kind === 'lift' ? [{ t: times[0], len: end - times[0], sound: 'riser', gain: 0.5 }, { t: end, sound: 'impact', gain: 0.5 }] : Brain.pattern('tops', times, 0, t.beats, (u) => 0.7 * Math.min(1, u * 5, (1 - u) * 5)), { check: () => d.voice === voice });
+  if (t.player) players.push(t.player);
+  band.play(Brain.touchNotes(t, times, d.track.info, d.shift, Math.floor(t.at * 7)), { check: () => d.voice === voice, gain: 0.7 });
 }
 
 let ticks = 0, lastEnded = null;
@@ -860,7 +860,7 @@ $('tracklist').onclick = () => {
   const zero = rec.at && log.some((x) => x.at >= rec.at) ? rec.at : log[0].at;
   save(new Blob([log.filter((x) => x.at >= zero || x === log[0]).map((x) => `${fmt(Math.max(0, x.at - zero) / 1000)}  ${x.t.artist ? x.t.artist + ' - ' : ''}${x.t.title}`).join('\n') + '\n'], { type: 'text/plain' }), `Segue ${stamp(zero)} tracklist.txt`);
 };
-for (const id of ['beats', 'maxplay', 'enter', 'energy', 'style']) { if (settings[id]) $(id).value = settings[id]; $(id).addEventListener('change', () => remember(id, $(id).value)); }
+for (const id of ['beats', 'maxplay', 'enter', 'energy', 'style', 'band']) { if (settings[id]) $(id).value = settings[id]; $(id).addEventListener('change', () => remember(id, $(id).value)); }
 document.querySelector('.scroll').addEventListener('scroll', renderList, { passive: true }); addEventListener('resize', renderList);
 // Headphone settings
 $('refresh').onclick = refresh;

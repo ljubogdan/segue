@@ -23,27 +23,30 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 - **Drops on time**: when a track has a clear drop, it lands as the old track leaves.
 - **No dead weight**: talking, film scenes and long ambient intros are skipped, at both ends of a track. *Start at* decides whether the next track comes in at its beginning, its first beat or its best part.
 - **Its own sense of time**: a track stays while it burns and leaves where the energy falls, not after a fixed number of seconds. The top bar says what comes next, when and why.
-- **Nearly fifty transitions**, chosen by tempo, key and energy, with a long memory so they keep changing. The faders never carry a mix; bass, voices, filters, rhythm and drops do. The whole book is in `moves.js`:
+- **Nearly sixty transitions**, chosen by tempo, key and energy, with a long memory so they keep changing. The faders never carry a mix; bass, voices, filters, rhythm and drops do. The whole book is in `moves.js`:
   - *Classics*: long blend, filter sweep, double drop, echo out, reverb wash.
   - *Gentle*: part by part, long ride, bassline first, voice first, trading voices, opening filter, underwater, tunnel, reverb swell, echo throws.
   - *Tension*: swap on the drop, no bass then drop, both up then drop, breakdown then drop, filter to the drop.
   - *Rhythm*: pumping, gated entrance and exit, wobble, crush, flanger, drums on top, beat chop.
+  - *The band steps forward*: accordion takes over, brass calls the drop, piano break, guitar groove, strings, clarinet solo, hand drum break, fanfare.
   - *Its words over the new beat*: a few words are lifted out of the old song and repeated over the new groove.
   - *Drum bridge*: drums carry the floor from one tempo to another.
   - *Cuts*: backspin, brake, scratch, chirp, reverse, slam, snare roll, a beat of silence, dub echo and more.
 
-- **A band**: drums, hand percussion, risers, impacts and a low drone in the key of the track, made in code and locked to the beat. *Style* sets how much of it you hear: Smooth, Club or Wild.
+- **A band that listens**: accordion, brass, clarinet, guitar, piano, strings, bass and hand drums, all made in code. Segue hears the chord on every beat and how the track is tuned, so the players follow the song. They accompany a mix, take short solos where nobody sings, answer the singer between lines, and play the drum pattern that suits the groove. Where the chords aren't clear, they leave the melody alone. *Style* and *Band* set how much of it you hear.
+- **No holes, no shouting matches**: every mix is rehearsed in advance, beat by beat. Where a recipe would empty the floor it is played with a lighter hand, where both songs go quiet the band carries on, and where both sing one steps back. Cuts wait for the end of a line and land on a strong part.
 - **Smooth joints**: the two grooves are compared and locked accent to accent, keys are matched by moving a track by a semitone, tempos meet half way before the mix, voices trade places instead of singing over each other, loudness is evened out, and live drummers are followed beat by beat.
 
 ## What you can do by hand
 
 - **Mixer**: three-band EQ, filter, volume and crossfader.
 - **Decks**: tempo with key lock, beat sync, loops, beat jump and nudge.
-- **Pads**, in five modes:
+- **Pads**, in six modes:
   - *Cues*: eight hot cues that land on the beat.
   - *FX*: hold for echo, reverb, flanger, gate or loop rolls. After a roll the track carries on where it would have been.
   - *Vinyl*: scratch, chirp, backspin, brake, reverse, stutter, crush and wobble. The track keeps its place underneath.
   - *Band*: play the drums, risers, air horn and siren yourself.
+  - *Players*: hold a pad and an accordion, brass, guitar, piano, strings, clarinet or hand drums play along with the song.
   - *Grid*: fix a wrong beat grid by halving, doubling, tapping or shifting it.
 - **Headphones**: listen to a deck before you bring it in, through a second audio output or a split cable.
 - **Record** the mix to a file, and save the tracklist from History.
@@ -73,11 +76,13 @@ Shift-click a hot cue to clear it. Double-click a knob or fader to reset it.
 
 ## Development
 
-Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, `alac.js` the Apple Lossless decoder, `brain.js` the DJ's decisions, `band.js` the added instruments, `voice.js` the voice extraction, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
+Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, `alac.js` the Apple Lossless decoder, `ear.js` hears the chords and the singing, `brain.js` makes the DJ's decisions, `band.js` the added instruments, `voice.js` the voice extraction, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
 
 ```bash
 npm test
 ```
+
+`node tools/audit.cjs library.json` plays hundreds of transitions on paper and counts holes, jumps and vocal clashes.
 
 `npm run test:browser` tries to break the whole app in headless Chrome: random commands, damaged files, lost storage, a missing sound card and long Automix sets. Use `SEED` and `TIME` to vary the random runs.
 
