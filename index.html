@@ -38,8 +38,10 @@
     <hr>
     <button id="addfiles">Import files</button>
     <button id="addfolder">Import folder</button>
+    <button id="refresh" hidden title="Add new files from your folders and drop the missing ones">Refresh folders</button>
     <button id="adddemo">Add demo tracks</button>
     <button id="remove" disabled title="Remove the selected track from the library (Delete)">Remove track</button>
+    <button id="clear" disabled title="Empty the whole collection">Clear collection</button>
   </nav>
   <div id="browser">
     <div class="find"><input id="find" type="search" placeholder="Search" aria-label="Search tracks"><span id="progress"></span><button id="reconnect" hidden title="Chrome asks again for access to your music after a restart">Reconnect music</button><button id="tracklist" hidden>Save tracklist</button></div>
@@ -51,6 +53,11 @@
   <input id="files" type="file" accept="audio/*,.flac,.opus,.m4a" multiple hidden>
   <input id="folder" type="file" webkitdirectory hidden>
 </section>
+<dialog id="clearbox" aria-labelledby="clearhead">
+  <h2 id="clearhead">Clear collection?</h2>
+  <p id="clearnote"></p>
+  <form method="dialog"><button value="cancel" autofocus>Cancel</button> <button value="clear" class="danger">Clear collection</button></form>
+</dialog>
 <dialog id="dj" aria-labelledby="djhead">
   <h2 id="djhead">DJ settings</h2>
   <label>Play time <select id="maxplay"><option value="auto" selected>DJ decides</option><option value="0">Full track</option><option value="150">2:30</option><option value="90">1:30</option><option value="45">0:45</option></select></label>

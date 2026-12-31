@@ -427,7 +427,7 @@ async function decode(track, rate, buf) {
 }
 // Waveforms are big, so they stay in storage unless a deck needs them.
 function persist(t, waves) {
-  if (t.demo !== undefined) return Promise.resolve(false);
+  if (t.demo !== undefined || !tracks.includes(t)) return Promise.resolve(false);
   const info = { ...t.info }; for (const k of HEAVY) delete info[k];
   const row = { id: t.id, title: t.title, artist: t.artist, album: t.album, art: t.art, cues: t.cues, root: t.root, info, version: VERSION };
   const put = Store.put('tracks', { ...row, handle: t.handle }).then((ok) => ok || Store.put('tracks', row));
@@ -527,7 +527,7 @@ async function access(ask) {
 async function reconnect() { if (tracks.some((t) => t.handle && !t.file && !t.granted)) await access(true); else pick('folder'); }
 async function restore() {
   if (!await Store.open()) return;
-  roots.push(...(await Store.all('roots')).filter((r) => r.handle));
+  roots.push(...(await Store.all('roots')).filter((r) => r.handle && !roots.some((x) => x.id === r.id)));
   const sound = (i) => i && Array.isArray(i.parts) && ['bpm', 'anchor', 'down', 'phrase', 'confidence', 'duration', 'fps', 'start', 'end', 'in', 'out', 'best', 'drop', 'outro', 'energy', 'loud'].every((k) => Number.isFinite(i[k]));
   for (const { version, ...t } of await Store.all('tracks')) {
     if (tracks.some((x) => x.id === t.id)) continue;
@@ -536,12 +536,44 @@ async function restore() {
   }
   rank(); renderList(); await access(false);
 }
+// Looks through the imported folders again: new files come in, missing ones go, the rest keep their analysis.
+let refreshing = false;
+async function refresh() {
+  if (refreshing) return;
+  if (!roots.length) return pick('folder');
+  refreshing = true; $('refresh').disabled = true;
+  try {
+    await access(true); let fresh = 0, gone = 0, closed = 0;
+    for (const r of [...roots]) {
+      const found = new Set(), items = [];
+      try {
+        if (await r.handle.queryPermission({ mode: 'read' }) !== 'granted') { closed++; continue; }
+        for await (const handle of walk(r.handle)) {
+          let file; try { file = await handle.getFile(); } catch { continue; }
+          const id = `${file.name}|${file.size}`, known = tracks.find((t) => t.id === id); found.add(id);
+          if (!known) { items.push({ file, handle, root: r.id }); fresh++; } else if (!known.file) Object.assign(known, { file, handle });
+          if (found.size % 25 === 0) $('progress').textContent = `Checked ${found.size} files`;
+        }
+      } catch { closed++; continue; } // the folder itself is gone or unplugged: leave its tracks alone
+      for (const t of tracks.filter((x) => x.root === r.id && !found.has(x.id) && !decks.some((d) => d.track === x))) { drop(t); gone++; }
+      if (items.length) addFiles(items);
+    }
+    $('progress').textContent = '';
+    say(closed ? 'Some folders can’t be opened. Check that they still exist and allow access.' : fresh || gone ? `${fresh} new, ${gone} removed.` : 'Nothing new in your folders.', !!closed);
+  } finally { refreshing = false; $('refresh').disabled = false; renderList(); scan(); }
+}
+function drop(t) { for (const l of [tracks, queue, recent]) while (l.includes(t)) l.splice(l.indexOf(t), 1); if (selected === t) selected = null; if (t.id) { Store.del('tracks', t.id); Store.del('waves', t.id); } }
+// Empties the whole collection. Tracks on the decks keep playing, and the files on disk are never touched.
+async function clearAll() {
+  tracks.length = queue.length = recent.length = roots.length = 0; selected = null; $('adddemo').hidden = false; $('find').value = '';
+  renderList();
+  for (const s of ['tracks', 'waves', 'roots']) await Store.run(s, 'readwrite', (x) => x.clear()).catch(() => {});
+  say('Collection cleared. Your files are still where they were.');
+}
 function remove(t) {
   if (!t) return;
   if (decks.some((d) => d.track === t)) return say('Take the track off the deck first.', true);
-  for (const l of [tracks, queue]) if (l.includes(t)) l.splice(l.indexOf(t), 1);
-  if (t.id) { Store.del('tracks', t.id); Store.del('waves', t.id); }
-  selected = null; renderList();
+  drop(t); renderList();
 }
 
 const COLS = [['', 48], ['Title'], ['Artist'], ['BPM', 66, (t) => t.info?.bpm], ['Key', 56, (t) => t.info && parseInt(C.keyName(t.info.key) || 99, 10)], ['Energy', 82, (t) => t.level], ['Time', 60, (t) => t.info?.duration], ['', 150]];
@@ -563,7 +595,7 @@ function drawList() {
   // Only the visible rows exist, so big libraries stay fast.
   const box = document.querySelector('.scroll'), H = 28, first = Math.max(0, Math.floor(box.scrollTop / H) - 8), last = Math.min(rows.length, first + Math.ceil(box.clientHeight / H) + 18);
   const gap = (n) => { const tr = make('tr', { className: 'gap' }); tr.style.height = `${n * H}px`; return tr; };
-  $('reconnect').hidden = !tracks.some((t) => !t.bad && t.demo === undefined && !t.file && !t.granted); $('remove').disabled = !selected;
+  $('reconnect').hidden = !tracks.some((t) => !t.bad && t.demo === undefined && !t.file && !t.granted); $('remove').disabled = !selected; $('clear').disabled = !tracks.length; $('refresh').hidden = !roots.length;
   $('tracklist').hidden = view !== 'history' || !log.length;
   $('list').replaceChildren(gap(first), ...rows.slice(first, last).map((t) => {
     const td = (...x) => make('td', {}, ...x), i = t.info, qi = queue.indexOf(t);
@@ -753,6 +785,9 @@ $('tracklist').onclick = () => {
 for (const id of ['beats', 'maxplay', 'enter', 'energy', 'style']) { if (settings[id]) $(id).value = settings[id]; $(id).addEventListener('change', () => remember(id, $(id).value)); }
 document.querySelector('.scroll').addEventListener('scroll', renderList, { passive: true }); addEventListener('resize', renderList);
 // Headphone settings
+$('refresh').onclick = refresh;
+$('clear').onclick = () => { $('clearnote').textContent = `This removes ${tracks.length === 1 ? 'the one track' : `all ${tracks.length} tracks`} from Segue, with hot cues, grid fixes and analysis. Your music files stay where they are.`; $('clearbox').showModal(); };
+$('clearbox').onclose = () => { if ($('clearbox').returnValue === 'clear') clearAll(); $('clearbox').returnValue = ''; };
 $('djbtn').onclick = () => $('dj').showModal();
 $('audiobtn').onclick = () => $('audio').showModal();
 async function listOutputs() {
@@ -783,7 +818,7 @@ const padKey = (e) => { const i = '12347890'.indexOf(e.key); return i < 0 ? null
 addEventListener('keyup', (e) => { const p = padKey(e); if (p) p[0].padUp(p[1]); });
 addEventListener('blur', () => decks.forEach((d) => d.padsOff()));
 addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('audio').open || $('dj').open || e.target.matches?.('input[type=search],select')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('audio').open || $('dj').open || $('clearbox').open || e.target.matches?.('input[type=search],select')) return;
   const pad = padKey(e); if (pad) return pad[0].padDown(pad[1], false);
   const f = { q: () => A.cueKey(), w: () => A.toggle(), e: () => A.syncKey(), i: () => B.cueKey(), o: () => B.toggle(), p: () => B.syncKey(), m: mixNow, Delete: () => selected && remove(selected), Enter: () => selected && !e.target.matches?.('button') && loadIdle(selected) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (f) f();

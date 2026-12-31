@@ -110,6 +110,7 @@ td button { height:21px; padding:0 7px; margin-right:3px; }
 .gap td,.gap { border:0; padding:0; } tbody .gap:hover { background:none; }
 #reconnect { background:var(--on); color:#0b1a10; font-weight:700; } #tracklist { margin-left:auto; }
 dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:4px; width:380px; padding:18px; }
+dialog .danger { background:#b3372e; }
 dialog::backdrop { background:#0009; }
 dialog h2 { margin:0 0 14px; font-size:16px; } dialog p { color:var(--dim); margin:6px 0 12px; }
 dialog label { display:grid; grid-template-columns:90px 1fr; align-items:center; margin:10px 0; } dialog select { min-width:0; width:100%; }

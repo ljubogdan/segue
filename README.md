@@ -46,7 +46,7 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 - **Headphones**: listen to a deck before you bring it in, through a second audio output or a split cable.
 - **Record** the mix to a file, and save the tracklist from History.
 
-Your library, analysis, hot cues and grid fixes are kept between sessions. After a restart, Chrome may ask for access to your music again: click **Reconnect music**.
+Your library, analysis, hot cues and grid fixes are kept between sessions. After a restart, Chrome may ask for access to your music again: click **Reconnect music**. **Refresh folders** picks up new files without analyzing the rest again, and **Clear collection** empties the list without touching your files.
 
 | Key | Action |
 | --- | --- |
