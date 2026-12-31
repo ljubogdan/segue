@@ -15,13 +15,6 @@ class SegueBand {
     add('snare', 0.16, (t, n, b) => (0.3 * b() + 0.25 * Math.sin(TAU * 190 * t)) * Math.exp(-t * 24));
     add('shaker', 0.06, (t, n, b) => 0.16 * b() * Math.sin(Math.PI * Math.min(1, t / 0.06)) ** 0.7);
     add('hat', 0.14, (t, n, b) => 0.2 * b() * Math.exp(-t * 28));
-    add('low', 0.24, (t) => 0.5 * thump(t, 175, 60, 60) * Math.exp(-t * 15));
-    add('high', 0.16, (t) => 0.42 * thump(t, 310, 90, 80) * Math.exp(-t * 24));
-    add('slap', 0.08, (t, n, b) => (0.25 * b() + 0.2 * Math.sin(TAU * 520 * t)) * Math.exp(-t * 50));
-    add('dum', 0.42, (t, n) => 0.75 * thump(t, 78, 40, 45) * Math.exp(-t * 9) + (t < 0.004 ? 0.25 * n() : 0));
-    add('tek', 0.13, (t, n, b) => (0.3 * b() + 0.32 * Math.sin(TAU * 860 * t) + 0.18 * Math.sin(TAU * 1390 * t)) * Math.exp(-t * 42));
-    add('ka', 0.1, (t, n, b) => (0.3 * b() + 0.2 * Math.sin(TAU * 1040 * t)) * Math.exp(-t * 55));
-    add('jingle', 0.2, (t, n, b) => (0.12 * b() + 0.07 * (Math.sin(TAU * 6300 * t) + Math.sin(TAU * 7940 * t) + Math.sin(TAU * 9210 * t))) * Math.exp(-t * 24));
     [[230, 'tom1'], [165, 'tom2'], [115, 'tom3']].forEach(([hz, name]) => add(name, 0.36, (t, n) => 0.7 * thump(t, hz, hz * 0.3, 30) * Math.exp(-t * 10) + (t < 0.003 ? 0.2 * n() : 0)));
     let l = 0; add('impact', 2.2, (t, n) => { l += 0.3 * (n() - l); return 0.6 * thump(t, 38, 60, 18) * Math.exp(-t * 3) + 0.45 * l * Math.exp(-t * 2.6); });
     // The classic air horn: three stacked saws with a pitch that sags at the end of each blast.
@@ -65,14 +58,29 @@ class SegueBand {
   }
   // One note by one player. How it starts, how bright it gets and how it lets go make the instrument.
   sing(n, at, g, keep) {
-    const c = this.ctx, { gain, len } = n, end = Math.max(at + 0.03, n.t + len), hz = 440 * 2 ** ((n.note - 69) / 12), loud = { strings: 0.15, bass: 0.62, guitar: 0.62, piano: 0.6 }[n.sound] * gain;
+    const c = this.ctx, { gain, len } = n, end = Math.max(at + 0.03, n.t + len), hz = 440 * 2 ** ((n.note - 69) / 12), loud = { strings: 0.15, guitar: 0.62, piano: 0.6 }[n.sound] * gain;
+    if (n.sound === 'bass') return this.low(n, at, g, keep, end, hz);
     if (n.sound === 'sub') { const o = c.createOscillator(); o.frequency.setValueAtTime(hz * 2.2, at); o.frequency.exponentialRampToValueAtTime(hz, at + 0.13); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.6 * gain, at + 0.006); g.gain.setTargetAtTime(0, at + 0.12, len / 3.5); o.connect(g); o.start(at); o.stop(end + 0.5); return keep(o); }
     if (n.sound === 'guitar' || n.sound === 'piano') { const { buffer, base } = this.pluck(n.sound, n.note), s = c.createBufferSource(); s.buffer = buffer; s.playbackRate.value = 2 ** ((n.note - base) / 12); g.gain.setValueAtTime(loud, at); g.gain.setTargetAtTime(0, end, 0.05); s.connect(g); s.start(at); s.stop(end + 0.3); return keep(s); }
-    const [wave, spread, rise, fall, from, to] = { strings: ['bow', [-9, 0, 8], 0.22, 0.16, 1500, 2600], bass: ['low', [0], 0.008, 0.04, 900, 420] }[n.sound], f = c.createBiquadFilter();
+    const [wave, spread, rise, fall, from, to] = { strings: ['bow', [-9, 0, 8], 0.22, 0.16, 1500, 2600] }[n.sound], f = c.createBiquadFilter();
     f.type = 'lowpass'; f.Q.value = 0.6; f.frequency.setValueAtTime(from, at); f.frequency.linearRampToValueAtTime(to, at + Math.min(0.12, (end - at) * 0.6)); f.connect(g);
     g.gain.setValueAtTime(0, at); g.gain.setTargetAtTime(loud, at, rise / 3); g.gain.setTargetAtTime(0, Math.max(at + 0.02, end - fall), fall / 2);
     let wob = null; if (len > 0.35 && n.sound === 'strings') { wob = c.createOscillator(); wob.frequency.value = 5.4; const depth = c.createGain(); depth.gain.setValueAtTime(0, at); depth.gain.linearRampToValueAtTime(12, at + 0.35); wob.connect(depth); wob.depth = depth; wob.start(at); wob.stop(end + 0.2); }
     for (const cents of spread) { const o = c.createOscillator(); o.setPeriodicWave(this.waves[wave]); o.frequency.value = hz; o.detune.value = cents; wob?.depth.connect(o.detune); o.connect(f); o.start(at); o.stop(end + 0.2); keep(o); }
+  }
+  // Six basses. All of them stand on a clean sine, so they stay deep; what lies on top makes the character.
+  low(n, at, g, keep, end, hz) {
+    const c = this.ctx, kind = n.kind ?? 'round', top = c.createGain(), f = c.createBiquadFilter(), len = end - at, stop = end + 0.25, v = n.gain, osc = (wave, freq, cents, to) => { const o = c.createOscillator(); if (typeof wave === 'string') o.type = wave; else o.setPeriodicWave(wave); o.frequency.value = freq; o.detune.value = cents; o.connect(to); o.start(at); o.stop(stop); keep(o); return o; };
+    const body = c.createGain(); body.gain.value = { round: 0.42, deep: 0.95, pluck: 0.6, reese: 0.6, acid: 0.62, wobble: 0.62 }[kind]; body.connect(g); f.type = 'lowpass'; f.connect(top).connect(g);
+    const sine = osc('sine', hz, 0, body); top.gain.value = { round: 0.55, deep: 0.16, pluck: 0.42, reese: 0.2, acid: 0.2, wobble: 0.26 }[kind];
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.62 * v, at + 0.008); if (kind === 'pluck') g.gain.setTargetAtTime(0.18 * v, at + 0.03, 0.14); if (kind === 'deep') g.gain.setTargetAtTime(0.2 * v, at + 0.1, Math.max(0.2, len * 0.6)); g.gain.setTargetAtTime(0, Math.max(at + 0.03, end - 0.03), 0.02);
+    const sweep = (from, high, to, up, down) => { f.frequency.setValueAtTime(from, at); f.frequency.linearRampToValueAtTime(high, at + up); f.frequency.setTargetAtTime(to, at + up, down); };
+    if (kind === 'round') { sweep(700, 900, 380, 0.01, 0.08); osc(this.waves.low, hz, 0, f); }
+    if (kind === 'deep') { sine.frequency.setValueAtTime(hz * 1.8, at); sine.frequency.exponentialRampToValueAtTime(hz, at + 0.06); sweep(500, 500, 220, 0.01, 0.1); osc(this.waves.low, hz * 2, 0, f); }
+    if (kind === 'pluck') { f.Q.value = 2.5; sweep(1500, 1700, 220, 0.004, 0.06); osc('sawtooth', hz * 2, 0, f); }
+    if (kind === 'reese') { f.Q.value = 1; sweep(420, 760, 480, len * 0.5, len * 0.3 + 0.01); for (const x of [-15, 0, 14]) osc('sawtooth', hz * 2, x, f); }
+    if (kind === 'acid') { f.Q.value = 11; sweep(260, 700 + 900 * v, 260, 0.02, 0.09); osc('sawtooth', hz * 2, 0, f); }
+    if (kind === 'wobble') { f.Q.value = 4; f.frequency.setValueAtTime(620, at); const lfo = c.createOscillator(), by = c.createGain(); by.gain.value = 460; lfo.frequency.value = n.wob ?? 4; lfo.connect(by).connect(f.frequency); lfo.start(at); lfo.stop(stop); for (const x of [-8, 8]) osc('sawtooth', hz * 2, x, f); }
   }
   note(p, n, now) {
     const { t, sound, gain, len, hz } = n;
