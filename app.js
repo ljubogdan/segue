@@ -406,14 +406,23 @@ function persist(t, waves) {
 }
 async function hydrate(t) { if (!t.info.full) { const w = await Store.get('waves', t.id); if (!w) { t.info = null; renderList(); scan(); throw new Error('Analysis is missing'); } Object.assign(t.info, w); } }
 function release(t) { if (t.stored && !decks.some((d) => d.track === t)) for (const k of HEAVY) delete t.info?.[k]; }
-const worker = new Worker(URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})();
-onmessage=({data:{id,x,demo,sr,alac}})=>{try{const r=alac?L.decode(alac):x?C.analyze(x):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' })));
+// Analysis uses most of the processor cores, each with its own worker.
+const LANES = clamp((navigator.hardwareConcurrency || 4) - 2, 1, 6);
+const workerUrl = URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})();
+onmessage=({data:{id,x,demo,sr,alac}})=>{try{const r=alac?L.decode(alac):x?C.analyze(C.mono(x)):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' }));
 // Analysis blocks a worker for a while, so the clock gets its own.
 const clock = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),50)"], { type: 'text/javascript' })));
 clock.onmessage = () => tick();
 const jobs = new Map(); let jobId = 0;
-const work = (m, give = []) => new Promise((ok, no) => { jobs.set(++jobId, { ok, no }); worker.postMessage({ id: jobId, ...m }, give); });
-worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); data.e ? j.no(new Error(data.e)) : j.ok(data.r); };
+const workers = Array.from({ length: LANES }, () => {
+  const w = { it: new Worker(workerUrl), busy: 0 };
+  w.it.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); w.busy--; data.e ? j.no(new Error(data.e)) : j.ok(data.r); };
+  return w;
+});
+const work = (m, give = []) => new Promise((ok, no) => {
+  const w = workers.reduce((a, b) => (b.busy < a.busy ? b : a));
+  w.busy++; jobs.set(++jobId, { ok, no }); w.it.postMessage({ id: jobId, ...m }, give);
+});
 
 let scanning = false;
 const waiting = () => tracks.filter((x) => !x.info && !x.bad && (x.demo !== undefined || x.file || x.granted));
@@ -424,22 +433,30 @@ function rank() {
 async function scan() {
   if (scanning) return;
   scanning = true;
-  for (let todo; (todo = waiting()).length;) {
-    const t = todo[0];
-    $('progress').textContent = `Analyzing, ${todo.length} left`;
-    try {
-      let buf;
-      if (t.demo === undefined) { const f = await fileOf(t); if (f.size > 600e6) throw new Error('too big'); buf = await f.arrayBuffer(); Object.assign(t, readTags(buf)); }
-      const b = await decode(t, C.RATE, buf), x = new Float32Array(b.length);
-      for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += d[i] / b.numberOfChannels; }
-      t.info = await work({ x });
-      rank();
-      await persist(t, true); release(t);
-    } catch (e) { t.bad = e.message === 'protected' ? 'Protected' : true; }
-    renderList();
-  }
+  const began = performance.now(); let done = 0;
+  const lane = async (n) => {
+    for (;;) {
+      if (n > 1 && decks.some((d) => d.playing)) { if (!waiting().length) return; await new Promise((r) => setTimeout(r, 400)); continue; } // leave room for the music
+      const todo = waiting(), t = todo.find((x) => !x.scanning);
+      if (!t) return;
+      const left = (performance.now() - began) / 60000 / Math.max(1, done) * todo.length;
+      $('progress').textContent = `Analyzing, ${todo.length} left${done > 7 && left > 0.7 ? `, about ${Math.ceil(left)} min` : ''}`;
+      t.scanning = true;
+      try {
+        let buf;
+        if (t.demo === undefined) { const f = await fileOf(t); if (f.size > 600e6) throw new Error('too big'); buf = await f.arrayBuffer(); Object.assign(t, readTags(buf)); }
+        const b = await decode(t, C.RATE, buf), x = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c).slice());
+        const info = await work({ x }, x.map((c) => c.buffer));
+        t.info = info; rank();
+        if (tracks.includes(t)) { await persist(t, true); release(t); }
+      } catch (e) { t.bad = e.message === 'protected' ? 'Protected' : true; }
+      t.scanning = false; done++; renderList();
+    }
+  };
+  await Promise.all(workers.map((_, n) => lane(n)));
   $('progress').textContent = '';
   scanning = false;
+  if (waiting().length) scan(); // files that arrived at the last moment
 }
 const nameOf = (file) => { const name = file.replace(/\.\w+$/, ''), m = /^(?:\d+[.\s-]+)?(.+?) - (.+)$/.exec(name); return { title: m ? m[2] : name, artist: m ? m[1] : '' }; };
 const addTrack = (t) => tracks.push({ cues: PADS.map(() => null), album: '', ...t });

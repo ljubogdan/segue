@@ -2,6 +2,13 @@
 function DJCore() {
   const RATE = 11025, HOP = 64, FPS = RATE / HOP;
 
+  function mono(channels) {
+    if (channels.length < 2) return channels[0];
+    const x = new Float32Array(channels[0].length);
+    for (const c of channels) for (let i = 0; i < x.length; i++) x[i] += c[i] / channels.length;
+    return x;
+  }
+
   function analyze(x, sr = RATE) {
     const n = Math.floor(x.length / HOP), fps = sr / HOP;
     const low = new Float32Array(n), full = new Float32Array(n), high = new Float32Array(n), onset = new Float32Array(n);
@@ -290,6 +297,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, analyze, layout, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();
