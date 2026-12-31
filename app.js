@@ -801,9 +801,9 @@ function meet(d, o) {
 let loan = null;
 function giveBack() { if (loan) { loan.d.set('low', 0); loan = null; } }
 function lendBass() {
-  if (!loan) return; const { d, voice, from, until } = loan, now = evenTime(), s = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  if (!loan) return; const { d, voice, from, until, soft } = loan, now = evenTime(), s = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
   if (!auto || d.voice !== voice || !d.playing || now >= until + 0.1) return giveBack();
-  d.set('low', -Math.min(s((now - from + 0.1) / 0.25), s((until + 0.08 - now) / 0.25)));
+  d.set('low', Brain.bass(1 - Math.min(s((now - from + 0.1) / Math.max(0.25, soft)), s((until + 0.08 - now) / Math.max(0.25, soft / 3)))));
 }
 // Between mixes: a riser into the next drop, or some percussion where the track sounds thin.
 function touchUp(d) {
@@ -814,7 +814,7 @@ function touchUp(d) {
   const now = ctx.currentTime, voice = d.voice, times = Array.from({ length: t.beats + 1 }, (_, k) => now + (t.at + k * P - pos) / d.rate), end = times[t.beats];
   if (t.kind === 'stutter') return d.hand('stutter', times[0], end - times[0], P / d.rate / 4);
   if (t.player) players.push(t.player);
-  if (t.low) { if (d.ui.c.low.value < -0.05) return; lows.push(t.bass); loan = { d, voice, from: times[0], until: end }; }
+  if (t.low) { if (d.ui.c.low.value < -0.05) return; lows.push(t.bass); loan = { d, voice, from: times[0], until: end, soft: Brain.softly(t.bass, t.beats) * (times[1] - times[0]) }; }
   band.play(Brain.touchNotes(t, times, d.track.info, d.shift, Math.floor(t.at * 7)), { check: () => d.voice === voice, gain: 0.7 });
 }
 
