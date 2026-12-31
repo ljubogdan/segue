@@ -335,10 +335,15 @@ function DJCore() {
     return [0, 1, -1].map((n) => ({ shift: n, clash: keyClash(a, 1, { ...b, root: (b.root + n + 12) % 12 }, 1) })).sort((x, y) => Math.max(1, x.clash) + Math.abs(x.shift) * 0.45 - Math.max(1, y.clash) - Math.abs(y.shift) * 0.45)[0];
   }
 
+  // The same song often sits in a library twice, as another file or with "(Official Video)" in its name.
+  const songOf = (t) => (t.title ? `${t.artist ?? ''}|${t.title}`.toLowerCase().replace(/[([][^)\]]*[)\]]/g, '').replace(/[^\p{L}\p{N}|]+/gu, ' ').trim() : t);
+  // How many tracks have to pass before one may return: most of the library, and at least 30 when there are enough.
+  const restFor = (n) => Math.max(1, Math.floor(n * 0.6), Math.min(30, n - 5));
+
   // Next track by tempo, key and wanted energy, skipping recent ones.
-  function pickNext(tracks, current, rate, recent, want = 5, lock = false) {
+  function pickNext(tracks, current, rate, recent, want = 5, lock = false, random = null) {
     const pool = tracks.filter((t) => t.info && t !== current);
-    const fresh = pool.filter((t) => !recent.includes(t));
+    const lately = new Set(recent.map(songOf)), fresh = pool.filter((t) => !recent.includes(t) && !lately.has(songOf(t)) && !(current && songOf(t) === songOf(current)));
     const list = fresh.length ? fresh : [...pool].sort((x, y) => recent.lastIndexOf(x) - recent.lastIndexOf(y)).slice(0, 1);
     const cost = (t) => {
       const e = Math.abs((t.level ?? 5) - want) * 0.25;
@@ -347,7 +352,12 @@ function DJCore() {
       const off = ok ? Math.abs(r - 1) : 0.15;
       return e + off * 20 + (off > 0.08 ? 1.5 : 0) + Math.min(3, lock ? tune(current.info.key, t.info.key).clash + Math.abs(tune(current.info.key, t.info.key).shift) * 0.4 : keyClash(current.info.key, rate, t.info.key, r)) * 0.35;
     };
-    return list.sort((x, y) => cost(x) - cost(y))[0] ?? null;
+    const ranked = list.map((t) => ({ t, c: cost(t) })).sort((x, y) => x.c - y.c);
+    if (!random || ranked.length < 2) return ranked[0]?.t ?? null;
+    // Several tracks usually fit about as well. Choosing among them keeps two nights from sounding the same.
+    const good = ranked.filter((x) => x.c < ranked[0].c + (current ? 0.8 : 1)).slice(0, 12), weight = (x) => Math.exp((ranked[0].c - x.c) / 0.4);
+    let r = random() * good.reduce((s, x) => s + weight(x), 0);
+    return good.find((x) => (r -= weight(x)) <= 0)?.t ?? good[0].t;
   }
 
   const DEMOS = [
@@ -383,6 +393,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, loudAt, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, loudAt, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

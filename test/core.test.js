@@ -203,3 +203,19 @@ test('grooves lock even when the grids disagree by half a beat', () => {
     const g = C.lockGrooves(a, 0.2 + 32 * P, b, 0.2 + 4 * bar - by * step); assert.equal(((g.steps - by) % 16 + 16) % 16, 0, `moved ${g.steps}, wanted ${by}`); assert.ok(g.after > 0.9);
   }
 });
+
+test('two nights are not the same, but every step still fits', () => {
+  let seed = 9; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647, keys = [0, 7, 2, 5], lib = Array.from({ length: 60 }, (_, i) => ({ i, level: 1 + i % 10, info: { ...info[0], bpm: 92 + (i * 7) % 30, key: { root: keys[i % 4], minor: false } } }));
+  const night = () => { const recent = [], out = []; let cur = null; for (let k = 0; k < 20; k++) { const n = C.pickNext(lib, cur, 1, recent, 5, true, r); assert.ok(!recent.includes(n)); if (cur) assert.ok(Math.abs(C.matchRate(cur.info.bpm, n.info) - 1) < 0.08, 'tempo jump'); recent.push(n); out.push(n.i); cur = n; } return out; };
+  const a = night(), b = night(), firsts = new Set(Array.from({ length: 30 }, () => C.pickNext(lib, null, 1, [], 4, true, r).i));
+  assert.ok(a.filter((x, k) => x === b[k]).length < 5, 'same order again'); assert.ok(firsts.size >= 5, 'always starts with the same few: ' + firsts.size);
+});
+
+test('a song stays away for dozens of tracks, also when it is there twice', () => {
+  let seed = 4; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (const n of [36, 75, 575]) {
+    const lib = Array.from({ length: n }, (_, i) => ({ title: 'Song ' + i, artist: 'X', level: 1 + i % 10, info: { ...info[0], bpm: 90 + (i * 7) % 40 } })); lib.push({ ...lib[3], title: 'Song 3 (Official Video)' });
+    const recent = [], out = [], name = (t) => t.title.replace(' (Official Video)', ''); let cur = null;
+    for (let k = 0; k < n * 3; k++) { cur = C.pickNext(lib, cur, 1, recent, 1 + k % 10, true, r); recent.push(cur); while (recent.length > C.restFor(lib.length)) recent.shift(); const back = out.lastIndexOf(name(cur)); assert.ok(back < 0 || k - back > 30 || n < 40 && k - back > 28, `${name(cur)} came back after ${k - back} of ${n}`); out.push(name(cur)); }
+  }
+});

@@ -540,6 +540,8 @@ async function restore() {
     const ok = version === VERSION && sound(t.info), name = nameOf(String(t.id).split('|')[0]);
     addTrack({ ...t, title: t.title || name.title, artist: t.artist || '', cues: PADS.map((_, i) => (Number.isFinite(t.cues?.[i]) ? t.cues[i] : null)), art: t.art instanceof Blob ? t.art : undefined, info: ok ? t.info : null, stored: ok });
   }
+  // What played last time goes to the back of the line.
+  if (!recent.length) for (const id of Array.isArray(settings.lately) ? settings.lately : []) { const t = tracks.find((x) => x.id === id); if (t) recent.push(t); }
   rank(); renderList(); await access(false);
 }
 // Looks through the imported folders again: new files come in, missing ones go, the rest keep their analysis.
@@ -645,13 +647,13 @@ function grabbed(d, k) { mix?.free.add(d.name + k); if (k === 'tempo' && mix) ma
 function refreshNext() { const m = main(); if (auto && !mix && m && queue.length) { const o = other(m); if (o.auto && o.track !== queue[0]) prepare(o); } }
 async function prepare(d) {
   if (preparing) return;
-  const cur = other(d), t = queue.shift() ?? C.pickNext(tracks.filter(usable), cur.track, cur.rate, recent, wanted(), cur.lock && d.lock) ?? (cur.track && usable(cur.track) ? cur.track : null); // a library of one repeats
+  const cur = other(d), t = queue.shift() ?? C.pickNext(tracks.filter(usable), cur.track, cur.rate, recent, wanted(), cur.lock && d.lock, Math.random) ?? (cur.track && usable(cur.track) ? cur.track : null); // a library of one repeats
   if (!t) return;
   preparing = true;
   try { if (await d.load(t)) d.auto = true; } catch { if (t.info) t.bad = true; say(`Can’t read “${t.title}”. Picking another track.`, true); }
   preparing = false; renderList();
 }
-function played(t) { history.unshift(t); log.push({ t, at: Date.now() }); recent.push(t); if (recent.length > Math.max(1, Math.floor(tracks.length * 0.6))) recent.shift(); }
+function played(t) { history.unshift(t); log.push({ t, at: Date.now() }); recent.push(t); while (recent.length > C.restFor(tracks.length)) recent.shift(); remember('lately', recent.map((x) => x.id).filter(Boolean)); }
 // The next move, decided as soon as both tracks are known and kept until something changes.
 const tuned = (d) => { const i = d.track?.info; return d.shift && i?.key ? { ...i, key: { ...i.key, root: (i.key.root + d.shift + 12) % 12 } } : i; }; // the track in the key it is playing in
 let plan = null, wish = null, lastTouch = null;
@@ -730,7 +732,7 @@ const effects = (d, { send = 0, wash = 0, jet = 0, crush = 0, wob = 0 } = {}) =>
 };
 const openGate = (d) => { d.n.gate.gain.cancelScheduledValues(ctx.currentTime); glide(d.n.gate.gain, 1); effects(d); };
 function driveMix() {
-  const m = mix, now = ctx.currentTime, p = (now - m.when) / m.dur;
+  const m = mix, now = evenTime(), p = (now - m.when) / m.dur;
   if (m.loop) for (let next; (next = m.loop.steps[m.step]) && m.times[next[0]] - now < 0.09; m.step++) { // the loop gets shorter and shorter
     m.from.loop = { beats: 0, from: m.loop.from, to: m.loop.from + next[1] * m.loop.P }; m.from.play(m.times[next[0]], m.loop.from); m.from.stopAt(m.when + m.dur);
   }
@@ -901,6 +903,25 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------- drawing ----------
+// The audio clock moves in steps as deep as its buffer. For the eye and for the hands on the mixer this one runs evenly.
+let clockLead = null;
+function evenTime() {
+  const p = performance.now() / 1000, c = ctx.currentTime; if (ctx.state !== 'running') { clockLead = null; return c; }
+  const lead = c - p; clockLead = clockLead === null || Math.abs(lead - clockLead) > 0.4 ? lead : clockLead + (lead - clockLead) * 0.03;
+  return p + clockLead;
+}
+const write = (el, text) => { if (el.textContent !== text) el.textContent = text; }; // untouched text costs nothing
+// The scrolling waveform comes from ready-made strips, each drawn once.
+const STRIP = 1024;
+function strips(d, t, w, half, from, to, X, px, mid) {
+  const per = w / SPAN, key = `${w}|${half}`; if (d.stripsOf !== t || d.stripsKey !== key) { d.stripsOf = t; d.stripsKey = key; d.strips = new Map(); }
+  const g = $('waves').getContext('2d'), sec = STRIP / per, first = Math.max(0, Math.floor(from / sec)), last = Math.min(Math.ceil(t.duration / sec) - 1, Math.floor(to / sec));
+  for (let k = first; k <= last; k++) {
+    let c = d.strips.get(k);
+    if (!c) { c = make('canvas', { width: STRIP, height: half * 2 }); const q = c.getContext('2d'); for (let x = 0; x < STRIP; x++) { const i = Math.floor((k * sec + x / per) * t.fps); if (i < t.full.length) column(q, d, t, i, i + 1, x, half, half); } d.strips.set(k, c); if (d.strips.size > 12) d.strips.delete(d.strips.keys().next().value); }
+    g.drawImage(c, X(k * sec), mid - half, sec * px + 0.5, half * 2);
+  }
+}
 const COLOR = { A: ['#a34a0c', '#ff8b2c', '#ffe6cf'], B: ['#12588c', '#38a8f0', '#dcf1ff'] }, SPAN = 8; // seconds on screen
 const fit = (cv) => { const w = cv.clientWidth, h = cv.clientHeight, r = devicePixelRatio || 1; if (cv.width !== Math.round(w * r) || cv.height !== Math.round(h * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); } const g = cv.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); return [g, w, h]; };
 // One column of waveform: bass, mids and highs layered.
@@ -910,7 +931,7 @@ function column(g, d, t, k, k2, x, mid, half) {
   const m = Math.sqrt(Math.max(0, f * f - l * l)), s = half / 127;
   [l, m, h].forEach((v, i) => { v = Math.min(half, v * s); g.fillStyle = COLOR[d.name][i]; g.fillRect(x, mid - v, 1, 2 * v); });
 }
-function overview(d) {
+function overview(d, now) {
   const [g, w, h] = fit(d.ui.over), t = d.track?.info;
   g.clearRect(0, 0, w, h);
   if (!t?.full) return;
@@ -920,7 +941,7 @@ function overview(d) {
     for (let x = 0; x < w; x++) column(c, d, t, Math.floor(x * per), Math.floor((x + 1) * per), x, h / 2, h / 2 - 2);
   }
   g.drawImage(d.cache, 0, 0, w, h);
-  const X = (s) => s / t.duration * w, pos = X(d.at());
+  const X = (s) => s / t.duration * w, pos = X(now);
   g.fillStyle = '#0b0c0dc8'; g.fillRect(0, 0, X(t.in), h); g.fillRect(X(t.out), 0, w, h); // no beat here, so Automix skips it
   g.fillStyle = '#fff'; g.beginPath(); g.moveTo(X(t.best) - 4, h); g.lineTo(X(t.best) + 4, h); g.lineTo(X(t.best), h - 6); g.fill(); // best part
   g.fillStyle = '#0b0c0da0'; g.fillRect(0, 0, pos, h);
@@ -931,19 +952,19 @@ function overview(d) {
 }
 function paint() {
   requestAnimationFrame(paint);
-  const [g, w, h] = fit($('waves')), H = h / 2;
+  const [g, w, h] = fit($('waves')), H = h / 2, heard = evenTime() - Math.min(0.3, ctx.outputLatency || 0) / 2;
   g.clearRect(0, 0, w, h);
   decks.forEach((d, i) => {
-    const t = d.track?.info, u = d.ui, y = i * H, mid = y + H / 2, pos = d.at();
+    const t = d.track?.info, u = d.ui, y = i * H, mid = y + H / 2, pos = d.at(heard);
     u.meter.set(level(d));
-    u.bpm.textContent = d.bpm ? d.bpm.toFixed(2) : t ? 'Free' : ''; u.key.textContent = t ? C.keyName(t.key && { ...t.key, root: (t.key.root + d.shift + 12) % 12 }) + (d.shift ? ` (${d.shift > 0 ? '+' : '−'}${Math.abs(d.shift)})` : '') : '';
-    u.left.textContent = d.buffer ? `-${fmt((d.buffer.duration - pos) / d.rate)}` : ''; u.time.textContent = d.buffer ? fmt(pos) : d.loading ? 'Loading' : '';
-    u.pct.textContent = `${d.rate >= 1 ? '+' : '−'}${Math.abs((d.rate - 1) * 100).toFixed(1)}%`;
-    overview(d);
+    write(u.bpm, d.bpm ? d.bpm.toFixed(2) : t ? 'Free' : ''); write(u.key, t ? C.keyName(t.key && { ...t.key, root: (t.key.root + d.shift + 12) % 12 }) + (d.shift ? ` (${d.shift > 0 ? '+' : '−'}${Math.abs(d.shift)})` : '') : '');
+    write(u.left, d.buffer ? `-${fmt((d.buffer.duration - pos) / d.rate)}` : ''); write(u.time, d.buffer ? fmt(pos) : d.loading ? 'Loading' : '');
+    write(u.pct, `${d.rate >= 1 ? '+' : '−'}${Math.abs((d.rate - 1) * 100).toFixed(1)}%`);
+    overview(d, pos);
     if (!t?.full) return;
     const px = w / SPAN / d.rate, X = (s) => w / 2 + (s - pos) * px;
     if (d.loop) { g.fillStyle = '#ffffff26'; g.fillRect(X(d.loop.from), y, (d.loop.to - d.loop.from) * px, H); }
-    for (let x = 0; x < w; x++) { const k = Math.floor((pos + (x - w / 2) / px) * t.fps); if (k >= 0 && k < t.full.length) column(g, d, t, k, k + 1, x, mid, H / 2 - 4); }
+    strips(d, t, w, Math.floor(H / 2 - 4), pos - w / 2 / px, pos + w / 2 / px, X, px, mid);
     if (C.steady(t)) {
       const P = 60 / t.bpm;
       for (let k = Math.ceil((pos - w / 2 / px - t.anchor) / P); ; k++) {
@@ -958,7 +979,7 @@ function paint() {
   g.fillStyle = '#ff4136'; g.fillRect(w / 2 - 1, 0, 2, h);
   const m = main(); $('mixnow').disabled = !m || !!mix || !other(m).buffer || other(m).playing;
   status(m);
-  $('rec').textContent = rec.on ? `Stop ${fmt((Date.now() - rec.at) / 1000)}` : 'Record'; $('rec').setAttribute('aria-pressed', !!rec.on);
+  write($('rec'), rec.on ? `Stop ${fmt((Date.now() - rec.at) / 1000)}` : 'Record'); $('rec').setAttribute('aria-pressed', !!rec.on);
 }
 // The system can stop our audio, for example when the sound card is unplugged.
 const stalled = () => ctx.state !== 'running' && decks.some((d) => d.playing);
