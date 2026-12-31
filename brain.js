@@ -36,9 +36,9 @@ function SegueBrain(C) {
     const both = C.steady(a) && C.steady(b), rate = both ? C.matchRate(a.bpm * aRate, b) : 1, synced = both && Math.abs(rate - 1) <= 0.08;
     const fit = lock && both ? C.tune(a.key, b.key) : { shift: 0, clash: C.keyClash(a.key, aRate, b.key, rate) }, clash = fit.clash, real = both && lift(b, b.drop) > 0.12;
     const drop = synced && !now ? doubleDrop(a, b, { entered, aRate, rate, clash }) : null, wild = style === 'wild' ? 1 : 0, tidy = style === 'clean';
-    const far = clash > 1.5 ? 1.5 : 0, soft = { rise: 1.9 - far, submerge: 1.9, bass: 1.7 - far }, rough = style === 'wild', bold = { pump: 1.3 - far / 2, flange: 1.2 - far / 2, ...(rough && { chop: 1.5 }) }, hard = { spin: 0.5 + wild, scratch: 0.4 + wild, slam: 0.6 + wild, ...(rough && { stutter: 1.5 }) }; // bare chopping is for Wild only
+    const far = clash > 1.5 ? 1.5 : 0, soft = { rise: 1.9 - far, submerge: 1.9, bass: (tidy ? 1.7 : 2) - far }, rough = style === 'wild', bold = { pump: 1.8 - far / 2, flange: 1.6 - far / 2, ...(rough && { chop: 1.5 }) }, hard = { spin: 0.5 + wild, scratch: 0.4 + wild, slam: 0.6 + wild, ...(rough && { stutter: 1.5 }) }; // bare chopping is for Wild only
     const options = !both ? { wash: 1.6, echo: tidy ? 0.2 : 0.8 } : synced
-      ? { blend: clash <= 1.5 ? (tidy ? 2.8 : 2.2) : 0.2, filter: clash > 1.5 ? 2 : 1, ...soft, echo: (tidy ? 0 : 0.5) + wild, ...(!tidy && { ...(rough && { loop: 1.5 }), ...bold, ...hard }), ...(!tidy && lock && clash <= 1.5 && { hook: 2 + wild / 2 }), ...(!tidy && drop !== null && { double: 3 + wild }) }
+      ? { blend: clash <= 1.5 ? (tidy ? 2.8 : 1.5) : 0.2, filter: clash > 1.5 ? 2 : 1, ...soft, echo: (tidy ? 0 : 0.5) + wild, ...(!tidy && { ...(rough && { loop: 1.5 }), ...bold, ...hard }), ...(!tidy && lock && clash <= 1.5 && { hook: 2.4 + wild / 2 }), ...(!tidy && drop !== null && { double: 3 + wild }) }
       : { echo: tidy ? 0.6 : 1, wash: tidy ? 2.5 : 1.2, ...(!tidy && { ...(rough && { loop: 2 }), ...hard, slam: 1 + wild, ...(Math.abs(Math.log2(rate)) < 0.8 && { bridge: 2.4 }) }) };
     for (const k in options) options[k] -= [1.6, 1.2, 0.95, 0.75, 0.55, 0.4, 0.25].reduce((s, v, i) => s + (recent.at(-1 - i) === k ? v : 0), 0); // a long memory keeps the set varied
     Object.keys(options).forEach((k, i) => { options[k] += 0.7 * ((chance[1] * 7.13 + i * 0.618) % 1); });
@@ -75,7 +75,13 @@ function SegueBrain(C) {
     return { ...plan, bPos: best.pos };
   }
   // Turns a decision into exact times.
-  function planMove(m, o) { const p = lock(fill(timing(m, o), o.a, o.aPos, o.aRate, o.b, o.now), o); return p.fit < 0.2 && ['blend', 'filter', 'double', ...FADES].includes(p.kind) ? timing({ ...m, kind: 'wash' }, o) : p; } // rhythms that fight are kept apart
+  // The new track drops in the middle of the mix, while the old one is still there to be swapped out.
+  function dropEarly(plan, { b }) {
+    if (!['blend', 'filter', ...FADES].includes(plan.kind) || plan.kind === 'hook' || !plan.synced) return plan;
+    const half = plan.times[Math.round(plan.solo / 2)] - plan.when, bPos = b.drop - half * plan.bRate;
+    return bPos >= (b.in ?? b.start) - 0.05 && Math.abs(plan.bPos + plan.dur * plan.bRate - b.drop) < 0.2 ? { ...plan, bPos: Math.max(0, bPos) } : plan;
+  }
+  function planMove(m, o) { const p = lock(fill(dropEarly(timing(m, o), o), o.a, o.aPos, o.aRate, o.b, o.now), o); return p.fit < 0.2 && ['blend', 'filter', 'double', ...FADES].includes(p.kind) ? timing({ ...m, kind: 'wash' }, o) : p; } // rhythms that fight are kept apart
   // Put the new track where its accents really meet the old one's.
   function lock(plan, { a, aPos, aRate, b, now }) {
     if (!plan.synced || !a.low || !b.low || !a.high || !b.high) return plan;
@@ -90,7 +96,7 @@ function SegueBrain(C) {
     if (m.kind === 'wash') {
       const p = Math.max(aPos + 0.25 * aRate, m.leave), dur = Math.min(7, (a.duration - p) / aRate - 0.05), when = now + (p - aPos) / aRate;
       if (dur < 3) return withBeats(simple('echo'), a, aRate);
-      return withBeats({ kind: 'wash', when, dur, bStart: when + dur * 0.3, bPos: clamp(b.drop, 0, b.duration * 0.8), bRate: 1, synced: false }, a, aRate);
+      return withBeats({ kind: 'wash', when, dur, bStart: when + dur * 0.5, bPos: clamp(b.drop, 0, b.duration * 0.8), bRate: 1, synced: false }, a, aRate);
     }
     const beat = beatOf(a, aRate), P = beatOf(a), p = C.downbeatAfter(a, Math.max(aPos + 0.25 * aRate, m.leave)), when = now + (p - aPos) / aRate;
     const rate = C.matchRate(a.bpm * aRate, b), synced = Math.abs(rate - 1) <= 0.08, land = clamp(b.drop, 0, b.duration * 0.8);
@@ -134,14 +140,15 @@ function SegueBrain(C) {
     return out;
   }
   function score(plan, m, key) {
-    if (plan.kind === 'wash') return [];
+    if (plan.kind === 'wash') return m.band.includes('riser') ? [{ t: plan.when, len: plan.bStart - plan.when, sound: 'riser', gain: 0.7 }, { t: plan.bStart, sound: 'impact', gain: 0.9 }] : [];
     const T = plan.times, n = plan.solo, has = (x) => m.band.includes(x), out = [], end = T[n], rise = (beats) => { const k = Math.max(0, n - beats); if (n - k >= 2) out.push({ t: T[k], len: end - T[k], sound: 'riser', gain: 0.8 }); };
     const inOut = (u) => Math.min(1, u * 4, (1 - u) * 4 + 0.15);
     if (plan.kind === 'blend' || plan.kind === 'filter' || FADES.includes(plan.kind)) {
       if (has('tops')) out.push(...pattern('tops', T, 0, n + 8, inOut));
       if (has('perc')) out.push(...pattern('perc', T, 0, n + 8, (u) => 0.8 * inOut(u)));
       if (has('drone') && key) out.push({ t: T[0], len: T[n] - T[0], sound: 'drone', gain: 0.5, hz: 55 * 2 ** ((((key.root - 9) % 12) + 12) % 12 / 12) });
-      if (has('riser')) { rise(8); out.push({ t: end, sound: 'impact', gain: 0.8 }); }
+      // The build-up and the hit belong to the swap in the middle, where the new track drops.
+      if (has('riser')) { const k = plan.kind === 'hook' ? n : Math.round(n / 2), from = Math.max(0, k - 8); if (k - from >= 2) out.push({ t: T[from], len: T[k] - T[from], sound: 'riser', gain: 0.9 }, ...pattern('roll', T, k - 2, k, 0.6), ...pattern('claps', T, k, Math.min(n, k + 8), 0.6)); out.push({ t: T[k], sound: 'impact', gain: 0.9 }); }
     } else if (plan.kind === 'loop') { out.push(...pattern('kick', T, 0, n - 2, 0.9), ...pattern('claps', T, 0, n - 2, 0.8), ...pattern('tops', T, 0, n, 0.9), ...pattern('roll', T, Math.max(0, n - 8), n, 0.8)); rise(16); /* never a naked loop */ out.push({ t: end, sound: 'impact', gain: 1 }); }
     else if (plan.kind === 'double') { out.push({ t: T[0], len: T[16] - T[0], sound: 'riser', gain: 0.9 }, { t: T[16], sound: 'impact', gain: 1 }); }
     else if (plan.kind === 'bridge') {

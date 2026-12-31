@@ -348,7 +348,7 @@ class Deck {
     this.label();
   }
   ended() { this.voice = 0; this.padsOff(); this.slip = null; this.pos = this.cue; this.playing = false; this.loop = null; lastEnded = this; this.auto = true; this.label();
-    if (auto && !mix && other(this).playing) setX(this === A ? 1 : 0); // don't leave the crossfader on a silent deck
+    if (auto && !mix && other(this).playing && other(this).track) setX(this === A ? 1 : 0); // don't leave the crossfader on a silent deck
   }
   stopAt(t) { this.node.port.postMessage({ stop: Math.round(t * ctx.sampleRate) }); }
   stop() { if (this.voice) this.stopAt(0); this.voice = 0; this.slip = null; this.playing = false; }
@@ -402,7 +402,7 @@ function setX(v) {
   const g = (x) => Math.sin(Math.min(1, 2 * x) * Math.PI / 2);
   glide(A.n.xf.gain, g(1 - v)); glide(B.n.xf.gain, g(v));
 }
-const main = () => { const p = decks.filter((d) => d.playing); return p.length === 2 ? (xf < 0.5 ? A : B) : p[0] ?? null; };
+const main = () => { const p = decks.filter((d) => d.playing && d.track); return p.length === 2 ? (xf < 0.5 ? A : B) : p[0] ?? null; };
 
 // ---------- library ----------
 const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 5;
@@ -650,7 +650,7 @@ async function prepare(d) {
 }
 function played(t) { history.unshift(t); log.push({ t, at: Date.now() }); recent.push(t); if (recent.length > Math.max(1, Math.floor(tracks.length * 0.6))) recent.shift(); }
 // The next move, decided as soon as both tracks are known and kept until something changes.
-const tuned = (d) => { const i = d.track.info; return d.shift && i.key ? { ...i, key: { ...i.key, root: (i.key.root + d.shift + 12) % 12 } } : i; }; // the track in the key it is playing in
+const tuned = (d) => { const i = d.track?.info; return d.shift && i?.key ? { ...i, key: { ...i.key, root: (i.key.root + d.shift + 12) % 12 } } : i; }; // the track in the key it is playing in
 let plan = null, wish = null, lastTouch = null;
 const kinds = [];
 function move(d = main(), soon = false) {
@@ -696,7 +696,7 @@ function beginMix(from, to, soon) {
   to.trim.gain.cancelScheduledValues(now); to.trim.gain.setValueAtTime(even * ride, now); to.trim.gain.setTargetAtTime(even, p.when + p.dur + 4, 6);
   to.padsOff(); to.flat(); to.setRate(p.bRate);
   from.delay.delayTime.value = from.bpm ? 45 / from.bpm : 0.375;
-  if (['blend', 'filter', 'double', ...Object.keys(HANDS)].includes(p.kind)) to.set('low', p.kind === 'bass' ? 0 : -1);
+  if (['double', ...Object.keys(HANDS)].includes(p.kind)) to.set('low', p.kind === 'bass' ? 0 : -1);
   to.play(p.bStart, p.bPos); to.entered = p.bPos;
   if (['echo', 'spin', 'stutter', 'scratch', 'slam'].includes(p.kind)) from.stopAt(p.bStart);
   for (const h of p.hand ?? []) from.hand(h.type, h.at, h.len, h.slice); // cut exactly on the drop
@@ -706,19 +706,25 @@ function beginMix(from, to, soon) {
   if (p.kind === 'hook') singAlong(mix, hook.clip, from.rate, from.shift).catch(() => {});
   mix.part = band.play(Brain.score(p, m, b.key && { ...b.key, root: (b.key.root + to.shift + 12) % 12 }));
 }
-// What the hands do during each fade. u runs from 0 to 1; s is a smooth step.
+// What the hands do during each fade. u runs from 0 to 1, s is a smooth step, `on` flips to 1 at the drop.
+// Both tracks stay at full level for most of the mix. What changes is who owns the bass, the voices and the top,
+// and the big change happens at once, on the beat where the new track drops (u = 0.5).
 const HANDS = {
-  // The new track starts as a thin top line and opens downwards.
-  rise: (u, s) => ({ x: 0.5 * s(u / 0.3) + 0.5 * s((u - 0.65) / 0.35), to: { filter: 0.62 * (1 - s(u / 0.5)), mid: -0.4 * (1 - s((u - 0.35) / 0.2)) }, from: { mid: -0.6 * s((u - 0.45) / 0.2), high: -0.5 * s((u - 0.5) / 0.4) } }),
+  // Layer the new track in thin, then swap everything on the drop and throw the old one into an echo.
+  blend: (u, s, on) => ({ x: 0.5 * s(u / 0.1) + 0.5 * s((u - 0.9) / 0.1), to: { mid: -0.5 * (1 - on), high: -0.3 * (1 - s(u / 0.3)) }, from: { mid: -0.55 * on, filter: 0.55 * s((u - 0.6) / 0.35) } }),
+  // The new track starts as a thin top line, opens downwards and bursts open on the drop.
+  rise: (u, s, on) => ({ x: 0.5 * s(u / 0.06) + 0.5 * s((u - 0.88) / 0.12), to: { filter: on ? 0 : 0.7 - 0.4 * s(u / 0.5) }, from: { mid: -0.6 * on, high: -0.4 * on, filter: 0.5 * s((u - 0.6) / 0.35) } }),
   // The old track sinks under water while the new one surfaces.
-  submerge: (u, s) => ({ x: 0.5 * s(u / 0.4) + 0.5 * s((u - 0.7) / 0.3), to: { filter: 0.45 * (1 - s(u / 0.45)), mid: -0.4 * (1 - s((u - 0.25) / 0.25)) }, from: { filter: -0.62 * s((u - 0.1) / 0.75) } }),
-  // The new bassline goes under the old song first; the rest follows.
-  bass: (u, s) => ({ x: 0.5 * s(u / 0.08) + 0.5 * s((u - 0.7) / 0.3), swap: s(u / 0.04), to: { mid: -0.85 * (1 - s((u - 0.45) / 0.2)), high: -0.8 * (1 - s((u - 0.3) / 0.25)) }, from: { mid: -0.7 * s((u - 0.45) / 0.2), high: -0.5 * s((u - 0.35) / 0.3) } }),
+  submerge: (u, s, on) => ({ x: 0.5 * s(u / 0.1) + 0.5 * s((u - 0.9) / 0.1), to: { mid: -0.45 * (1 - on), filter: on ? 0 : 0.35 * (1 - s(u / 0.45)) }, from: { filter: -0.35 * s((u - 0.2) / 0.3) - 0.3 * s((u - 0.55) / 0.35) } }),
+  // The new bassline goes under the old song first; the voices follow on the drop.
+  bass: (u, s, on) => ({ x: 0.5 * s(u / 0.04) + 0.5 * s((u - 0.88) / 0.12), swap: s(u / 0.03), to: { mid: -0.8 * (1 - on), high: -0.75 * (1 - Math.max(on, 0.5 * s((u - 0.2) / 0.2))) }, from: { mid: -0.65 * on, high: -0.5 * on, filter: 0.5 * s((u - 0.6) / 0.35) } }),
   // The old track breathes with the beat until it is gone.
-  pump: (u, s) => ({ x: 0.5 * s(u / 0.35) + 0.5 * s((u - 0.7) / 0.3), to: { mid: -0.5 * (1 - s((u - 0.3) / 0.25)) }, from: { mid: -0.5 * s((u - 0.45) / 0.2), filter: 0.35 * s((u - 0.55) / 0.45) } }),
+  pump: (u, s, on) => ({ x: 0.5 * s(u / 0.1) + 0.5 * s((u - 0.9) / 0.1), to: { mid: -0.45 * (1 - on) }, from: { mid: -0.45 * on, filter: 0.45 * s((u - 0.55) / 0.4) } }),
   // The old song's words, lifted out, go round over the new groove. The old backing makes way at once.
-  hook: (u, s) => ({ x: 0.5 * s(u / 0.12) + 0.5 * s((u - 0.3) / 0.25), swap: s((u - 0.1) / 0.04), to: { mid: -0.55 * (1 - s((u - 0.7) / 0.25)) }, from: { mid: -0.9 * s(u / 0.04), high: -0.6 * s(u / 0.08), filter: 0.4 * s((u - 0.25) / 0.3) } }),
-  flange: (u, s) => ({ x: 0.5 * s(u / 0.4) + 0.5 * s((u - 0.65) / 0.35), jet: 0.7 * s((u - 0.1) / 0.3) * (1 - s((u - 0.85) / 0.15)), to: { mid: -0.5 * (1 - s((u - 0.35) / 0.25)) }, from: { mid: -0.5 * s((u - 0.5) / 0.2), filter: 0.6 * s((u - 0.4) / 0.6) } }),
+  hook: (u, s) => ({ x: 0.5 * s(u / 0.06) + 0.5 * s((u - 0.35) / 0.2), swap: s((u - 0.1) / 0.03), to: { mid: -0.55 * (1 - s((u - 0.75) / 0.04)) }, from: { mid: -0.9 * s(u / 0.04), high: -0.6 * s(u / 0.08), filter: 0.4 * s((u - 0.2) / 0.3) } }),
+  flange: (u, s, on) => ({ x: 0.5 * s(u / 0.1) + 0.5 * s((u - 0.9) / 0.1), jet: 0.75 * s((u - 0.1) / 0.3) * (1 - s((u - 0.88) / 0.12)), to: { mid: -0.45 * (1 - on) }, from: { mid: -0.5 * on, filter: 0.6 * s((u - 0.52) / 0.4) } }),
+  // For keys that clash: the old track is only a sizzle by the time the new one opens up.
+  filter: (u, s, on) => ({ x: 0.5 * s(u / 0.1) + 0.5 * s((u - 0.85) / 0.15), to: { mid: -0.7 * (1 - on), filter: on ? 0 : 0.4 }, from: { mid: -0.4 * s(u / 0.4) - 0.4 * on, filter: 0.45 * s(u / 0.5) + 0.3 * on } }),
   // Cutting between the two on the beat; the gates do the work.
   chop: (u, s) => ({ x: 0.5 * s(u / 0.02) + 0.5 * s((u - 0.96) / 0.04), to: {}, from: {} }),
 };
@@ -745,11 +751,14 @@ function driveMix() {
   const slide = (v) => { if (!m.free.has('xf')) setX(m.x0 ? 1 - v : v); };
   if (m.kind === 'echo') { glide(m.from.send.gain, 0.8 * s(p * 1.5)); put(m.from, 'low', -0.6 * s(p)); put(m.from, 'filter', 0.32 * s(p)); slide(0.5 * s(p)); return; }
   if (m.kind === 'wash') {
-    glide(m.from.wash.gain, 1.1 * s(p / 0.35)); put(m.from, 'low', -s(p / 0.4)); put(m.from, 'volume', m.volume * (1 - s((p - 0.1) / 0.7))); slide(0.5 * s(p / 0.3) + 0.5 * s((p - 0.7) / 0.3)); put(m.to, 'volume', 0.35 + 0.65 * s((p - 0.28) / 0.4)); return;
+// Full level until the new track lands on its drop; then only the room is left of the old one.
+    glide(m.from.wash.gain, 1.1 * s(p / 0.4)); put(m.from, 'low', -s((p - 0.25) / 0.2)); put(m.from, 'filter', 0.35 * s(p / 0.5)); put(m.from, 'volume', m.volume * (1 - s((p - 0.47) / 0.2))); slide(0.5 * s(p / 0.3) + 0.5 * s((p - 0.8) / 0.2)); return;
   }
   if (m.synced && (m.from.track.info.drifts || m.to.track.info.drifts) && m.from.playing && m.to.playing && now > m.bStart && now > (m.check ?? 0)) follow(m, now);
   if (HANDS[m.kind]) {
-    const h = HANDS[m.kind](p, s), over = h.swap ?? s((p - 0.48) / 0.04);
+    const flip = clamp((now - m.times[Math.round(m.solo / 2)]) / 0.09 + 0.5, 0, 1), h = HANDS[m.kind](p, s, flip), over = h.swap ?? flip;
+    // Throw the last beat before the swap, and the very end, into the echo.
+    if (m.kind !== 'chop' && m.kind !== 'hook') { const beat = 1 / Math.max(1, m.solo); glide(m.from.send.gain, p > 0.5 - beat && p < 0.5 ? 0.75 : p > 0.86 ? 0.7 : 0); }
     slide(h.x); put(m.from, 'low', m.kind === 'chop' ? 0 : -over); put(m.to, 'low', m.kind === 'chop' ? 0 : over - 1);
     for (const k in h.to) put(m.to, k, h.to[k]); for (const k in h.from) put(m.from, k, h.from[k]);
     if (h.jet !== undefined) glide(m.from.jet.gain, h.jet);
@@ -764,15 +773,9 @@ function driveMix() {
     if (q >= 1 && m.from.playing) m.from.pause();
     slide(0.5 * s(p)); return;
   }
-  const swap = s((p - 0.48) / 0.04); // never two basslines at once
+  const swap = s((p - 0.48) / 0.04); // double drop: never two basslines at once
   put(m.from, 'low', -swap); put(m.to, 'low', swap - 1);
-  if (m.kind === 'double') { put(m.from, 'mid', -0.35 * swap); put(m.to, 'mid', -0.4 * (1 - swap)); slide(p < 0.5 ? 0.5 * s(p / 0.45) : 0.5 + 0.5 * s((p - 0.78) / 0.22)); put(m.from, 'filter', 0.6 * s((p - 0.75) / 0.25)); }
-  else if (m.kind === 'blend') {
-    slide(0.5 * s(p / 0.45) + 0.5 * s((p - 0.6) / 0.4));
-    // Highs first, then the voices, then what is left: never two singers at full volume.
-    const voices = s((p - 0.38) / 0.24); put(m.to, 'high', -0.35 * (1 - s(p / 0.3))); put(m.to, 'mid', -0.6 * (1 - voices)); put(m.from, 'mid', -0.6 * voices);
-    put(m.from, 'high', -0.4 * s((p - 0.5) / 0.3)); put(m.from, 'filter', 0.5 * s((p - 0.6) / 0.4));
-  } else { slide(s(p)); put(m.to, 'mid', -0.5 * (1 - s((p - 0.2) / 0.4))); put(m.from, 'mid', -0.7 * s(p / 0.5)); put(m.from, 'filter', 0.85 * s(p)); }
+  put(m.from, 'mid', -0.35 * swap); put(m.to, 'mid', -0.4 * (1 - swap)); slide(p < 0.5 ? 0.5 * s(p / 0.2) : 0.5 + 0.5 * s((p - 0.85) / 0.15)); put(m.from, 'filter', 0.6 * s((p - 0.75) / 0.25)); glide(m.from.send.gain, p > 0.86 ? 0.7 : 0);
 }
 // Live drummers wander. Keep the new track on their beat with tiny speed changes, like a hand on the platter.
 function follow(m, now) {
@@ -829,6 +832,7 @@ function tick() {
     next.flat(); setX(next === A ? 0 : 1); next.play(); played(next.track);
     return;
   }
+  if (!d.track?.info || !d.buffer) return;
   const o = other(d);
   if (o.loading) return; // someone is loading it by hand
   if (!o.buffer || (o.track === d.track && !o.auto)) return void prepare(o);
@@ -974,7 +978,7 @@ function status(m) {
   if (stalled()) text = 'Audio stopped. Click anywhere to bring it back.';
   else if (show) text = notice.text;
   else if (mix) text = `${STYLE[mix.kind]} into ${mix.to.track.title}`;
-  else if (auto && m && other(m).buffer) { const w = move(m); text = `Next: ${other(m).track.title}, in ${fmt((w.leave - m.at()) / m.rate)}, ${PLAN[w.kind] ?? 'mix'}. ${w.why ? w.why[0].toUpperCase() + w.why.slice(1) + '.' : ''}`; }
+  else if (auto && m && other(m).buffer) { const w = move(m); if (w) text = `Next: ${other(m).track.title}, in ${fmt((w.leave - m.at()) / m.rate)}, ${PLAN[w.kind] ?? 'mix'}. ${w.why ? w.why[0].toUpperCase() + w.why.slice(1) + '.' : ''}`; }
   st.classList.toggle('bad', stalled() || (show && notice.bad));
   if (st.textContent !== text) { st.textContent = text; st.title = text; }
 }
