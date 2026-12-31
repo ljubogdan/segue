@@ -1,4 +1,4 @@
-:root {
+:root { color-scheme:dark;
   --bg:#141517; --panel:#1e2023; --raise:#2b2e32; --line:#383c41; --text:#e4e6e8; --dim:#959ba2;
   --a:#ff8b2c; --b:#38a8f0; --on:#5ad17a;
 }
@@ -80,7 +80,7 @@ input[type=range] { appearance:none; background:none; margin:0; }
 #xf::-webkit-slider-thumb { appearance:none; width:18px; height:28px; margin-top:-12px; background:linear-gradient(90deg,#5b6066 0 7px,#fff 7px 9px,#5b6066 9px); border:1px solid #0b0c0d; border-radius:2px; }
 
 #library { display:grid; grid-template-columns:168px minmax(0,1fr); gap:2px; min-height:0; }
-nav { background:var(--panel); padding:8px; display:flex; flex-direction:column; gap:2px; overflow:auto; }
+nav { background:var(--panel); padding:6px 8px; scrollbar-width:thin; display:flex; flex-direction:column; gap:2px; overflow:auto; }
 nav button { background:none; border-color:transparent; text-align:left; flex:none; }
 nav hr ~ button { background:var(--raise); border-color:#0c0d0e; margin-bottom:3px; }
 nav button span { float:right; color:var(--dim); }
