@@ -96,7 +96,7 @@ const MODES = {
   FX: [['Echo', 'Hold for echo'], ['Reverb', 'Hold for reverb'], ['Flanger', 'Hold for flanger'], ['Gate', 'Hold for a beat gate'], ['Roll 1', 'Hold to repeat one beat'], ['Roll ½', 'Hold to repeat half a beat'], ['Roll ¼', 'Hold to repeat a quarter beat'], ['Roll ⅛', 'Hold to repeat an eighth of a beat']],
   Vinyl: [['Scratch', 'Hold to scratch, on the beat'], ['Chirp', 'Hold for quick chirp scratches'], ['Spin', 'Spin the record back'], ['Brake', 'Slow the record to a stop'], ['Reverse', 'Hold to play backwards'], ['Stutter', 'Hold to repeat a tiny slice'], ['Crush', 'Hold for a crushed, lo-fi sound'], ['Wobble', 'Hold for a wobbling filter']],
   Band: [['Kick', 'Hold for a kick drum on the beat'], ['Tops', 'Hold for claps, shakers and hats'], ['Perc', 'Hold for hand percussion'], ['Roll', 'Hold for a snare roll'], ['Riser', 'Hold to build up'], ['Impact', 'One big hit'], ['Horn', 'Air horn'], ['Siren', 'Siren']],
-  Players: [['Accordion', 'Hold for an accordion that follows the song'], ['Brass', 'Hold for a brass section'], ['Guitar', 'Hold for a strumming guitar'], ['Piano', 'Hold for a piano'], ['Strings', 'Hold for strings'], ['Solo', 'Hold for a clarinet solo over the chords'], ['Drums', 'Hold for hand drums that suit the song'], ['Fill', 'A drum fill into the next bar']],
+  Players: [['Bass', 'Hold for a bass that follows the song. Turn the deck\u2019s Low down first.'], ['Guitar', 'Hold for a strumming guitar'], ['Piano', 'Hold for a piano'], ['Strings', 'Hold for strings'], ['Solo', 'Hold for a guitar solo over the chords'], ['Groove', 'Hold for bass and drums together'], ['Drums', 'Hold for hand drums that suit the song'], ['Fill', 'A drum fill into the next bar']],
   Grid: [['÷ 2', 'Halve the tempo'], ['× 2', 'Double the tempo'], ['Tap', 'Tap along to set the tempo'], ['Bar 1', 'The bar starts here'], ['− 5 ms', 'Move the grid earlier'], ['+ 5 ms', 'Move the grid later'], ['½ beat', 'Move the grid half a beat'], ['Reset', 'Back to the detected grid']],
 };
 const hall = (() => { // reverb tail: decaying stereo noise
@@ -260,7 +260,7 @@ class Deck {
     const t = this.track?.info; if (!on || this.jams.has(i) || !this.playing || !this.bpm) return;
     if (i < 6 && !((t.ear?.key || t.ear?.clear) && this.lock)) return say(this.lock ? 'The chords of this track aren’t clear enough to play along.' : 'Turn on Key lock, so the band stays in tune.', true);
     const now = ctx.currentTime, P = 60 / t.bpm, at = this.at(now), near = C.beatNear(t, at), bars = near.time - near.inBar * P, n = i === 7 ? 4 : 128, voice = this.voice, times = Array.from({ length: n + 1 }, (_, k) => now + (bars + k * P - at) / this.rate);
-    const moment = { at: bars, beats: n, kind: i === 5 ? 'answer' : i === 6 ? 'drums' : i === 7 ? 'fill' : 'comp', player: ['accordion', 'brass', 'guitar', 'piano', 'strings', 'clarinet'][i] };
+    const moment = { at: bars, beats: n, kind: ['comp', 'comp', 'comp', 'comp', 'answer', 'groove', 'drums', 'fill'][i], player: ['bass', 'guitar', 'piano', 'strings', 'guitar'][i] };
     const part = band.play(Brain.touchNotes(moment, times, t, this.shift, Math.floor(now)).filter((x) => x.t > now - 0.02), { check: () => this.voice === voice, gain: 0.9 });
     part.whole = i === 7; this.ui.pads[i].classList.add('held'); this.jams.set(i, part);
   }
@@ -755,7 +755,7 @@ function driveMix() {
   if (m.kind === 'echo') { glide(m.from.send.gain, 0.8 * s(p * 1.5)); put(m.from, 'low', -0.6 * s(p)); put(m.from, 'filter', 0.32 * s(p)); slide(0.5 * s(p)); return; }
   if (m.kind === 'wash') {
     // Full level until the new track lands on its drop; then only the room is left of the old one.
-    glide(m.from.wash.gain, 1.1 * s(p / 0.4)); put(m.from, 'low', -s((p - 0.25) / 0.2)); put(m.from, 'filter', 0.35 * s(p / 0.5)); put(m.from, 'volume', m.volume * (1 - s((p - 0.47) / 0.2))); slide(0.5 * s(p / 0.3) + 0.5 * s((p - 0.8) / 0.2)); return;
+    glide(m.from.wash.gain, 1.1 * s(p / 0.4)); put(m.from, 'low', -0.7 * s((p - 0.15) / 0.4)); put(m.from, 'filter', 0.35 * s(p / 0.6)); put(m.from, 'volume', m.volume * (1 - s((p - 0.4) / 0.42))); slide(0.5 * s(p / 0.3) + 0.5 * s((p - 0.8) / 0.2)); return;
   }
   if (m.synced && (m.from.track.info.drifts || m.to.track.info.drifts) && m.from.playing && m.to.playing && now > m.bStart && now > (m.check ?? 0)) follow(m, now);
   if (MOVES[m.kind] || ['blend', 'filter', 'double'].includes(m.kind)) {
@@ -766,7 +766,7 @@ function driveMix() {
   if (m.kind === 'loop') { put(m.from, 'filter', 0.62 * s((p - 0.35) / 0.65)); put(m.from, 'low', -s((p - 0.6) / 0.2)); glide(m.from.send.gain, 0.6 * s((p - 0.85) / 0.15)); slide(0.5 * s(p)); return; }
   if (m.kind === 'bridge') { // hand the floor to the drums
     const q = clamp((now - m.when) / (m.times[12] - m.when), 0, 1);
-    put(m.from, 'low', -s((q - 0.35) / 0.15)); put(m.from, 'filter', 0.7 * s(q)); put(m.from, 'volume', m.volume * (1 - s((q - 0.55) / 0.45))); glide(m.from.send.gain, q > 0.6 && q < 1 ? 0.6 : 0);
+    put(m.from, 'low', -0.7 * s((q - 0.3) / 0.4)); put(m.from, 'filter', 0.5 * s(q)); put(m.from, 'volume', m.volume * (1 - s((q - 0.3) / 0.7))); glide(m.from.send.gain, q > 0.6 && q < 1 ? 0.6 : 0);
     if (q >= 1 && m.from.playing) m.from.pause();
     slide(0.5 * s(p)); return;
   }

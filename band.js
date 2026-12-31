@@ -6,7 +6,7 @@ class SegueBand {
     const room = ctx.createConvolver(), wet = ctx.createGain(), ir = ctx.createBuffer(2, Math.round(ctx.sampleRate * 0.9), ctx.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let l = 0; for (let i = 0; i < d.length; i++) { l += 0.5 * (Math.random() * 2 - 1 - l); d[i] = l * Math.exp(-6 * i / d.length); } }
     room.buffer = ir; this.hall = ctx.createGain(); wet.gain.value = 0.5; this.hall.connect(room).connect(wet).connect(this.out);
     const wave = (f, n = 24) => { const a = new Float32Array(n + 1); for (let i = 1; i <= n; i++) a[i] = f(i); return ctx.createPeriodicWave(new Float32Array(n + 1), a); };
-    this.waves = { reed: wave((n) => (n % 2 ? 1 : 0.65) / n ** 0.85 * (n > 3 && n < 9 ? 1.25 : 1)), horn: wave((n) => 1 / n ** 0.9), bow: wave((n) => (1 + 0.4 * Math.cos(n * 1.7)) / n), pipe: wave((n) => (n % 2 ? 1 : 0.12) / n ** 1.05, 15), low: wave((n) => 1 / n ** 1.7, 8) };
+    this.waves = { bow: wave((n) => (1 + 0.4 * Math.cos(n * 1.7)) / n), low: wave((n) => 1 / n ** 1.7, 8) };
     this.parts = []; this.sounds = {};
     const sr = ctx.sampleRate, add = (name, sec, f) => { const b = ctx.createBuffer(1, Math.round(sec * sr), sr), d = b.getChannelData(0); let z = 0; const noise = () => Math.random() * 2 - 1, bright = () => { const n = noise(), v = n - z; z = n; return v; }; for (let i = 0; i < d.length; i++) d[i] = f(i / sr, noise, bright) * Math.min(1, (d.length - i) / (0.004 * sr)); this.sounds[name] = b; };
     const TAU = 2 * Math.PI, thump = (t, f, drop, fast) => Math.sin(TAU * (f * t + drop / fast * (1 - Math.exp(-t * fast))));
@@ -65,13 +65,14 @@ class SegueBand {
   }
   // One note by one player. How it starts, how bright it gets and how it lets go make the instrument.
   sing(n, at, g, keep) {
-    const c = this.ctx, { gain, len } = n, end = Math.max(at + 0.03, n.t + len), hz = 440 * 2 ** ((n.note - 69) / 12), loud = { accordion: 0.27, brass: 0.28, strings: 0.15, clarinet: 0.26, bass: 0.5, guitar: 0.62, piano: 0.6 }[n.sound] * gain;
+    const c = this.ctx, { gain, len } = n, end = Math.max(at + 0.03, n.t + len), hz = 440 * 2 ** ((n.note - 69) / 12), loud = { strings: 0.15, bass: 0.62, guitar: 0.62, piano: 0.6 }[n.sound] * gain;
+    if (n.sound === 'sub') { const o = c.createOscillator(); o.frequency.setValueAtTime(hz * 2.2, at); o.frequency.exponentialRampToValueAtTime(hz, at + 0.13); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.6 * gain, at + 0.006); g.gain.setTargetAtTime(0, at + 0.12, len / 3.5); o.connect(g); o.start(at); o.stop(end + 0.5); return keep(o); }
     if (n.sound === 'guitar' || n.sound === 'piano') { const { buffer, base } = this.pluck(n.sound, n.note), s = c.createBufferSource(); s.buffer = buffer; s.playbackRate.value = 2 ** ((n.note - base) / 12); g.gain.setValueAtTime(loud, at); g.gain.setTargetAtTime(0, end, 0.05); s.connect(g); s.start(at); s.stop(end + 0.3); return keep(s); }
-    const [wave, spread, rise, fall, from, to] = { accordion: ['reed', [-7, 6], 0.018, 0.035, 2600, 3600], brass: ['horn', [-5, 5], 0.03, 0.05, 700, 3400], strings: ['bow', [-9, 0, 8], 0.22, 0.16, 1500, 2600], clarinet: ['pipe', [0], 0.02, 0.04, 1900, 3000], bass: ['low', [0], 0.008, 0.04, 900, 420] }[n.sound], f = c.createBiquadFilter();
+    const [wave, spread, rise, fall, from, to] = { strings: ['bow', [-9, 0, 8], 0.22, 0.16, 1500, 2600], bass: ['low', [0], 0.008, 0.04, 900, 420] }[n.sound], f = c.createBiquadFilter();
     f.type = 'lowpass'; f.Q.value = 0.6; f.frequency.setValueAtTime(from, at); f.frequency.linearRampToValueAtTime(to, at + Math.min(0.12, (end - at) * 0.6)); f.connect(g);
     g.gain.setValueAtTime(0, at); g.gain.setTargetAtTime(loud, at, rise / 3); g.gain.setTargetAtTime(0, Math.max(at + 0.02, end - fall), fall / 2);
-    let wob = null; if (len > 0.35 && ['clarinet', 'brass', 'strings'].includes(n.sound)) { wob = c.createOscillator(); wob.frequency.value = 5.4; const depth = c.createGain(); depth.gain.setValueAtTime(0, at); depth.gain.linearRampToValueAtTime(12, at + 0.35); wob.connect(depth); wob.depth = depth; wob.start(at); wob.stop(end + 0.2); }
-    for (const cents of spread) { const o = c.createOscillator(); o.setPeriodicWave(this.waves[wave]); o.frequency.value = hz; o.detune.value = cents; if (n.sound === 'brass' || n.sound === 'clarinet') { o.detune.setValueAtTime(cents - 45, at); o.detune.linearRampToValueAtTime(cents, at + 0.045); } wob?.depth.connect(o.detune); o.connect(f); o.start(at); o.stop(end + 0.2); keep(o); }
+    let wob = null; if (len > 0.35 && n.sound === 'strings') { wob = c.createOscillator(); wob.frequency.value = 5.4; const depth = c.createGain(); depth.gain.setValueAtTime(0, at); depth.gain.linearRampToValueAtTime(12, at + 0.35); wob.connect(depth); wob.depth = depth; wob.start(at); wob.stop(end + 0.2); }
+    for (const cents of spread) { const o = c.createOscillator(); o.setPeriodicWave(this.waves[wave]); o.frequency.value = hz; o.detune.value = cents; wob?.depth.connect(o.detune); o.connect(f); o.start(at); o.stop(end + 0.2); keep(o); }
   }
   note(p, n, now) {
     const { t, sound, gain, len, hz } = n;

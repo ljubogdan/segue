@@ -23,6 +23,14 @@ test('no recipe ever empties the floor', () => {
   const a = track(124), b = track(125);
   for (const kind of all) { const { p, aPos } = mix(kind, a, b); assert.equal(p.kind, kind); const v = floor(p, a, aPos, b); assert.ok(Math.min(...v) > 0.42, `${kind}: ${v.map((x) => x.toFixed(1)).join(' ')}`); }
 });
+test('the old song sinks a step at a time and is gone at the end', () => {
+  const a = track(124), b = track(125);
+  for (const kind of all.filter((k) => !['chop', 'hook'].includes(k))) {
+    const { p, aPos } = mix(kind, a, b), beat = p.times[1] - p.times[0], left = Array.from({ length: p.solo }, (_, k) => { const h = Brain.hands(p, (k + 0.5) / p.solo), at = aPos + p.times[k]; return 20 * Math.log10(Math.max(1e-3, Brain.sounds(a, at, beat, h.from, Math.sin(Math.min(1, 2 * (1 - h.x)) * Math.PI / 2)) / Brain.sounds(a, at, beat, null))); }), say = `${kind}: ${left.map((x) => x.toFixed(0)).join(' ')}`;
+    for (let k = 1; k < p.solo - 2; k++) assert.ok(left[k - 1] - left[k] < (p.solo < 20 ? 8 : 6), say);
+    assert.ok(left[Math.floor(p.solo * 0.6)] > -12, say); if (kind !== 'gateout') assert.ok(left.at(-1) < -16, say); // its gate, which closes the rest, isn't counted here
+  }
+});
 test('the band carries a passage where both songs are quiet', () => {
   const a = track(124, { quiet: (b) => b % 32 > 20 }), b = track(124, { quiet: (b) => b % 32 > 20 }), { m, p } = mix('blend', a, b);
   assert.ok(p.thin.some(Boolean)); const notes = Brain.score(p, m, b.key);
@@ -34,12 +42,17 @@ test('two singers never fight', () => {
 });
 test('players stay in the key and on the chord', () => {
   const a = track(124), b = track(124), scale = [9, 11, 0, 2, 4, 5, 7, 8]; let played = 0;
-  for (const kind of ['accordion', 'brassline', 'strum', 'pianobreak', 'clarinetsolo', 'stringsup', 'fanfare', 'lastcall', 'blend']) {
+  for (const kind of ['bassbreak', 'strum', 'pianobreak', 'stringsup', 'bassrun', 'blend']) {
     const { m, p } = mix(kind, a, b); assert.equal(p.kind, kind);
     for (const e of Brain.score(p, m, b.key)) if (e.note !== undefined) { played++; assert.ok(e.note > 25 && e.note < 90 && e.len > 0 && e.gain <= 1, JSON.stringify(e)); assert.ok(scale.includes(Math.round(e.note - 0.1) % 12), `${kind}: ${e.note}`); }
     if (M[kind]?.star) assert.ok(Brain.score(p, m, b.key).some((e) => e.sound === M[kind].star), `${kind}: the player is missing`);
   }
   assert.ok(played > 200);
+});
+test('the bass only plays where the songs leave room for it', () => {
+  const a = track(124), b = track(124); let played = 0;
+  for (const kind of all) { const { m, p } = mix(kind, a, b); for (const e of Brain.score(p, m, b.key)) if (e.sound === 'bass') { const k = p.times.findLastIndex((t) => t <= e.t + 0.01), h = Brain.hands(p, (k + 0.5) / p.solo); played++; assert.ok(p.thin[k] || (h.from.low < -0.35 && h.to.low < -0.35), `${kind}, beat ${k}`); } }
+  assert.ok(played > 20);
 });
 test('nobody guesses: unclear chords mean no melody, and Off means off', () => {
   const vague = () => track(124, { sure: 20 }), { m, p } = mix('blend', vague(), vague()); assert.ok(Brain.score(p, m, null).every((e) => e.note === undefined));

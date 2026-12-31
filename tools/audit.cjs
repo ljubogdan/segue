@@ -16,9 +16,9 @@ function level(t, pos, sec, h) {
 function hands(p, u) { // what every knob does at this moment: [old, new]
   const k = p.kind, r = M[k];
   if (k === 'echo') return [{ low: -0.6 * s(u), filter: 0.32 * s(u), x: 1, tail: 0.5 * s(u * 1.5) }, { x: 1 }];
-  if (k === 'wash') return [{ low: -s((u - 0.25) / 0.2), filter: 0.35 * s(u / 0.5), x: (1 - s((u - 0.47) / 0.2)) ** 2, tail: 0.6 * s(u / 0.4) }, { x: 1 }];
+  if (k === 'wash') return [{ low: -0.7 * s((u - 0.15) / 0.4), filter: 0.35 * s(u / 0.6), x: (1 - s((u - 0.4) / 0.42)) ** 2, tail: 0.6 * s(u / 0.4) }, { x: 1 }];
   if (k === 'loop') return [{ filter: 0.62 * s((u - 0.35) / 0.65), low: -s((u - 0.6) / 0.2), x: 1, band: 0.6 }, { x: 1 }];
-  if (k === 'bridge') { const q = clamp(u * 2, 0, 1); return [{ low: -s((q - 0.35) / 0.15), filter: 0.7 * s(q), x: (1 - s((q - 0.55) / 0.45)) ** 2, band: 0.7 * s(q * 2) }, { x: 1 }]; }
+  if (k === 'bridge') { const q = clamp(u * 2, 0, 1); return [{ low: -0.7 * s((q - 0.3) / 0.4), filter: 0.5 * s(q), x: (1 - s((q - 0.3) / 0.7)) ** 2, band: 0.7 * s(q * 2) }, { x: 1 }]; }
   const h = Brain.hands(p, u), more = { tail: Math.max(h.wash ?? 0, h.send ?? 0) * 0.5, band: p.thin?.[Math.min(p.solo - 1, Math.floor(u * p.solo))] ? 0.6 : (p.kind === 'hook' ? 0.6 * (1 - s((u - 0.7) / 0.1)) : 0) };
   return r?.type === 'cut' ? [{ ...h.from, x: 1, ...more }, { x: 1 }] : [{ ...h.from, x: Math.min(1, 2 * (1 - h.x)), ...more }, { ...h.to, x: Math.min(1, 2 * h.x) }];
 }
