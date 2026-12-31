@@ -7,7 +7,7 @@ Object.entries({ threshold: -3, knee: 2, ratio: 20, attack: 0.002, release: 0.15
 master.gain.value = 0.8;
 master.connect(limiter);
 // A file:// page can only load worklets from a data URL.
-const ready = ctx.audioWorklet.addModule('data:text/javascript,' + encodeURIComponent(`registerProcessor('segue', (${SeguePlayer})())`));
+const playerUrl = 'data:text/javascript,' + encodeURIComponent(`registerProcessor('segue', (${SeguePlayer})())`), ready = ctx.audioWorklet.addModule(playerUrl);
 const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, 0.012);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const settings = (() => { try { return JSON.parse(localStorage.segue ?? '{}') ?? {}; } catch { return {}; } })();
@@ -131,7 +131,7 @@ class Deck {
     ready.then(() => {
       this.node = new AudioWorkletNode(ctx, 'segue', { numberOfInputs: 0, outputChannelCount: [2] });
       this.node.connect(this.trim);
-      this.node.port.onmessage = ({ data }) => { if (data.ended && data.ended === this.voice) this.ended(); };
+      this.node.port.onmessage = ({ data }) => { if (data.cut) return this.onCut?.(data.cut); if (data.ended && data.ended === this.voice) this.ended(); };
     }, () => say('This browser can’t run the audio engine. Try a current version of Chrome.', true));
     this.build();
   }
@@ -227,6 +227,8 @@ class Deck {
   }
   padUp(i) { if (this.mode === 'FX') this.fx(i, false); else if (this.mode === 'Vinyl') this.touch(i, false); else if (this.mode === 'Band') this.jam(i, false); }
   padsOff() { for (const i of [...this.touched]) this.touch(i, false); for (const i of [...(this.held ?? [])]) this.fx(i, false); for (const i of [...this.jams.keys()]) this.jam(i, false); }
+  // A copy of the audio between two positions, for the voice.
+  slice(from, to) { const sr = ctx.sampleRate; return new Promise((ok) => { this.onCut = ok; this.node.port.postMessage({ cut: [Math.round(from * sr), Math.round(to * sr)] }); }); }
   // A hand on the record. The track keeps its place underneath.
   hand(type, at, len, slice = 0.1) { const sr = ctx.sampleRate; this.node.port.postMessage({ hand: { type, at: Math.round(at * sr), len: Math.round(len * sr), slice: Math.round(slice * sr) } }); }
   touch(i, on) {
@@ -439,8 +441,8 @@ async function hydrate(t) { if (!t.info.full) { const w = await Store.get('waves
 function release(t) { if (t.stored && !decks.some((d) => d.track === t)) for (const k of HEAVY) delete t.info?.[k]; }
 // Analysis uses most of the processor cores, each with its own worker.
 const LANES = clamp((navigator.hardwareConcurrency || 4) - 2, 1, 6);
-const workerUrl = URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})();
-onmessage=({data:{id,x,demo,sr,alac}})=>{try{const r=alac?L.decode(alac):x?C.analyze(C.mono(x)):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' }));
+const workerUrl = URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})(),V=(${SegueVoice.toString()})();
+onmessage=({data:{id,x,demo,sr,alac,sing}})=>{try{const r=sing?V.hook(...sing):alac?L.decode(alac):x?C.analyze(C.mono(x)):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' }));
 // Analysis blocks a worker for a while, so the clock gets its own.
 const clock = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),50)"], { type: 'text/javascript' })));
 clock.onmessage = () => tick();
@@ -664,9 +666,28 @@ function move(d = main(), soon = false) {
 }
 const leaveAt = (d) => move(d)?.leave ?? Infinity;
 
+// Finds the words worth repeating before the old track leaves, on a worker, well ahead of time.
+let hook = null;
+async function findHook(d, w) {
+  const t = d.track, i = t.info, bar = 240 / i.bpm, key = `${d.voice}|${t.title}|${w.leave.toFixed(1)}`;
+  if (hook?.key === key || !d.bpm) return;
+  const mine = hook = { key, track: t, clip: null }, end = C.downbeatAfter(i, w.leave - 0.1), from = C.downbeatAfter(i, Math.max(i.in, end - 11 * bar) - 0.1), sr = ctx.sampleRate;
+  if (end - from < 6 * bar) return;
+  const [l, r] = await d.slice(from, end + 0.1), got = await work({ sing: [l, r, sr, bar * sr, bar * sr] }, [l.buffer, r.buffer]).catch(() => null);
+  if (got && got.share > 0.12) mine.clip = got.clip;
+}
+// Fits the words to the speed and key the old track is playing in.
+async function singAlong(m, clip, rate, shift) {
+  const sr = ctx.sampleRate, n = Math.ceil(clip.length / rate) + 200, o = new OfflineAudioContext(2, n, sr);
+  await o.audioWorklet.addModule(playerUrl);
+  const node = new AudioWorkletNode(o, 'segue', { numberOfInputs: 0, outputChannelCount: [2] }); node.connect(o.destination);
+  node.port.postMessage({ load: [clip, clip] }); node.port.postMessage({ play: { id: 1, start: 0, pos: 0, rate, lock: true, shift: 2 ** (shift / 12), loop: null } });
+  const b = await o.startRendering();
+  if (mix === m) m.words = band.play(Brain.chant(m, b), { gain: 1 });
+}
 function beginMix(from, to, soon) {
   const own = to.track.info, a = tuned(from), b = C.entry(own, enter()), now = ctx.currentTime, aPos = from.at(now);
-  const m = { ...move(from, soon) }; if (soon) { m.now = true; m.leave = aPos; }
+  const m = { ...move(from, soon) }; if (m.kind === 'hook' && !(hook?.track === from.track && hook.clip && from.lock)) m.kind = 'blend'; if (soon) { m.now = true; m.leave = aPos; }
   const p = Brain.planMove(m, { a, aPos, aRate: from.rate, b, now, lock: from.lock && to.lock });
   band.stop(); from.ease = false; from.aim = 0;
   to.shift = m.shift ?? 0;
@@ -682,6 +703,7 @@ function beginMix(from, to, soon) {
   kinds.push(p.kind);
   mix = { ...p, from, to, x0: from === A ? 0 : 1, free: new Set(), step: 0, volume: from.ui.c.volume.value };
   if (p.kind === 'chop' || p.kind === 'pump') cutUp(mix);
+  if (p.kind === 'hook') singAlong(mix, hook.clip, from.rate, from.shift).catch(() => {});
   mix.part = band.play(Brain.score(p, m, b.key && { ...b.key, root: (b.key.root + to.shift + 12) % 12 }));
 }
 // What the hands do during each fade. u runs from 0 to 1; s is a smooth step.
@@ -694,6 +716,8 @@ const HANDS = {
   bass: (u, s) => ({ x: 0.5 * s(u / 0.08) + 0.5 * s((u - 0.7) / 0.3), swap: s(u / 0.04), to: { mid: -0.85 * (1 - s((u - 0.45) / 0.2)), high: -0.8 * (1 - s((u - 0.3) / 0.25)) }, from: { mid: -0.7 * s((u - 0.45) / 0.2), high: -0.5 * s((u - 0.35) / 0.3) } }),
   // The old track breathes with the beat until it is gone.
   pump: (u, s) => ({ x: 0.5 * s(u / 0.35) + 0.5 * s((u - 0.7) / 0.3), to: { mid: -0.5 * (1 - s((u - 0.3) / 0.25)) }, from: { mid: -0.5 * s((u - 0.45) / 0.2), filter: 0.35 * s((u - 0.55) / 0.45) } }),
+  // The old song's words, lifted out, go round over the new groove. The old backing makes way at once.
+  hook: (u, s) => ({ x: 0.5 * s(u / 0.12) + 0.5 * s((u - 0.3) / 0.25), swap: s((u - 0.1) / 0.04), to: { mid: -0.55 * (1 - s((u - 0.7) / 0.25)) }, from: { mid: -0.9 * s(u / 0.04), high: -0.6 * s(u / 0.08), filter: 0.4 * s((u - 0.25) / 0.3) } }),
   flange: (u, s) => ({ x: 0.5 * s(u / 0.4) + 0.5 * s((u - 0.65) / 0.35), jet: 0.7 * s((u - 0.1) / 0.3) * (1 - s((u - 0.85) / 0.15)), to: { mid: -0.5 * (1 - s((u - 0.35) / 0.25)) }, from: { mid: -0.5 * s((u - 0.5) / 0.2), filter: 0.6 * s((u - 0.4) / 0.6) } }),
   // Cutting between the two on the beat; the gates do the work.
   chop: (u, s) => ({ x: 0.5 * s(u / 0.02) + 0.5 * s((u - 0.96) / 0.04), to: {}, from: {} }),
@@ -733,9 +757,6 @@ function driveMix() {
   }
   if (m.kind === 'slam') glide(m.from.wash.gain, 0.9 * s((p - 0.5) / 0.4)); // its tail rings on over the cut
   if (['spin', 'stutter', 'scratch', 'slam'].includes(m.kind)) return slide(0.5 * s(p));
-  if (m.kind === 'hook') { // words on top, new groove below
-    put(m.from, 'low', -s(p / 0.03)); put(m.from, 'filter', 0.38 * s(p / 0.08) + 0.3 * s((p - 0.7) / 0.3)); glide(m.from.send.gain, 0.5 * s((p - 0.8) / 0.2)); slide(0.5 * s(p / 0.06)); return;
-  }
   if (m.kind === 'loop') { put(m.from, 'filter', 0.62 * s((p - 0.35) / 0.65)); put(m.from, 'low', -s((p - 0.6) / 0.2)); glide(m.from.send.gain, 0.6 * s((p - 0.85) / 0.15)); slide(0.5 * s(p)); return; }
   if (m.kind === 'bridge') { // hand the floor to the drums
     const q = clamp((now - m.when) / (m.times[12] - m.when), 0, 1);
@@ -760,10 +781,10 @@ function follow(m, now) {
   if (Math.abs(off) < 0.25) m.to.setRate(clamp(m.bRate + clamp(off * 0.06, -0.012, 0.012), m.bRate * 0.98, m.bRate * 1.02));
 }
 function endMix(finished) {
-  const { from, to, x0, bStart, kind, volume, hold, part } = mix; mix = null; openGate(from); openGate(to);
+  const { from, to, x0, bStart, kind, volume, hold, part, words } = mix; mix = null; openGate(from); openGate(to);
   if (!finished) {
-    band.stop(part);
-    if (['echo', 'loop', 'bridge', 'hook', 'spin', 'stutter', 'scratch', 'slam'].includes(kind) && from.playing) { from.loop = null; from.seek(from.at()); } // drop whatever was scheduled
+    band.stop(part); if (words) band.stop(words);
+    if (['echo', 'loop', 'bridge', 'spin', 'stutter', 'scratch', 'slam'].includes(kind) && from.playing) { from.loop = null; from.seek(from.at()); } // drop whatever was scheduled
     from.flat(); to.flat(); from.set('volume', volume); to.set('volume', 1); glide(from.wash.gain, 0);
     if (ctx.currentTime < bStart) { if (from.playing) { to.stop(); to.label(); } else { to.play(); setX(x0 ? 0 : 1); } }
     return;
@@ -811,7 +832,7 @@ function tick() {
   const o = other(d);
   if (o.loading) return; // someone is loading it by hand
   if (!o.buffer || (o.track === d.track && !o.auto)) return void prepare(o);
-  if (!d.loop && !d.slip) { touchUp(d); meet(d, o); }
+  if (!d.loop && !d.slip) { touchUp(d); meet(d, o); const w = move(d); if (w?.kind === 'hook') findHook(d, w); }
   if (!d.loop && !d.slip && !o.playing && d.at() >= leaveAt(d) - 2 * d.rate) beginMix(d, o);
 }
 async function startAuto() {
@@ -946,7 +967,7 @@ function paint() {
 const stalled = () => ctx.state !== 'running' && decks.some((d) => d.playing);
 for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { if (stalled()) ctx.resume(); }, true);
 const STYLE = { blend: 'Blending', filter: 'Filtering', echo: 'Echoing', loop: 'Looping', bridge: 'Drumming', double: 'Double drop', hook: 'Looping the hook', spin: 'Spinning back', wash: 'Dissolving', rise: 'Opening up', submerge: 'Going under', bass: 'Bass first', pump: 'Pumping', flange: 'Flanging', chop: 'Chopping', stutter: 'Stuttering', scratch: 'Scratching', slam: 'Slamming' };
-const PLAN = { blend: 'long blend', filter: 'filter sweep', echo: 'echo out', loop: 'loop and drop', bridge: 'drum bridge', double: 'double drop', hook: 'hook over the new beat', spin: 'backspin', wash: 'reverb wash', rise: 'opening filter', submerge: 'underwater fade', bass: 'bassline first', pump: 'pumping fade', flange: 'flanger sweep', chop: 'beat chop', stutter: 'stutter cut', scratch: 'scratch cut', slam: 'slam' };
+const PLAN = { blend: 'long blend', filter: 'filter sweep', echo: 'echo out', loop: 'loop and drop', bridge: 'drum bridge', double: 'double drop', hook: 'its words over the new beat', spin: 'backspin', wash: 'reverb wash', rise: 'opening filter', submerge: 'underwater fade', bass: 'bassline first', pump: 'pumping fade', flange: 'flanger sweep', chop: 'beat chop', stutter: 'stutter cut', scratch: 'scratch cut', slam: 'slam' };
 function status(m) {
   const st = $('status'), show = performance.now() < notice.until;
   let text = '';

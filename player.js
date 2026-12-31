@@ -128,6 +128,7 @@ function SeguePlayer() {
         }
         if (m.letgo && this.hand) { const t = Math.max(currentFrame, this.hand.at) + ms(4); this.hand.end = Math.min(this.hand.end, t); if (v?.away) v.away[1] = Math.min(v.away[1], t); }
         if (m.stop !== undefined && v) v.stop = Math.max(currentFrame, m.stop);
+        if (m.cut && this.ch) { const parts = this.ch.map((c) => c.slice(Math.max(0, m.cut[0]), m.cut[1])); this.port.postMessage({ cut: parts }, parts.map((c) => c.buffer)); }
         if (m.ask) this.asked = true; // answered after the next block, once pending commands are in
       };
     }

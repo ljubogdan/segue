@@ -64,3 +64,9 @@ test('touches stay inside the track and out of the way', () => {
   assert.ok(x.every((q, i) => !i || q.at >= x[i - 1].at + x[i - 1].beats * P - 0.01));
   assert.deepEqual(Brain.touches(t, 0, 100, 'clean'), []);
 });
+
+test('a wish is carried out as itself', () => {
+  for (const [kind, bpm] of [['loop', 125], ['loop', 90], ['hook', 125], ['chop', 125], ['spin', 90], ['slam', 90], ['stutter', 125], ['scratch', 125], ['bridge', 90], ['wash', 90], ['rise', 125]]) {
+    const a = track(124, CLUB), b = track(bpm, CLUB), m = ask({ a, b, wish: kind }); assert.equal(m.kind, kind); assert.equal(Brain.planMove(m, { a, aPos: m.leave - 1, aRate: 1, b, now: 0, lock: true }).kind, kind);
+  }
+});

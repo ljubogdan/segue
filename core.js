@@ -302,6 +302,28 @@ function DJCore() {
     return { kind, when, dur, bStart: when, bPos, bRate: rate, synced };
   }
 
+  // What a bar sounds like from `pos` on: 16 steps of bass hits and 16 of snares and hats, averaged over `bars`.
+  function groovePrint(t, pos, bars = 8) {
+    const step = 15 / t.bpm, out = [new Float32Array(16), new Float32Array(16)];
+    [t.low, t.high].forEach((v, band) => {
+      for (let k = 0; k < bars * 16; k++) {
+        const c = (pos + k * step) * t.fps, from = Math.max(3, Math.round(c - step * t.fps * 0.4)), to = Math.min(v.length, Math.round(c + step * t.fps * 0.4)); let m = 0;
+        for (let i = from; i < to; i++) m = Math.max(m, v[i] - v[i - 3]);
+        out[band][k % 16] += m / bars;
+      }
+      const mean = out[band].reduce((s, x) => s + x, 0) / 16; let e = 1e-9; out[band].forEach((x, i) => { out[band][i] = x - mean; e += (x - mean) ** 2; }); const n = Math.sqrt(e); out[band].forEach((x, i) => { out[band][i] = x / n; });
+    });
+    return out;
+  }
+  // Two tracks can share a tempo and still gallop, when the real accents fall between each other's beats.
+  // Returns how many 16ths to move b so the grooves lock, and how well they fit before and after.
+  function lockGrooves(a, aPos, b, bPos) {
+    const x = groovePrint(a, aPos), y = groovePrint(b, bPos), fit = (s) => { let v = 0; for (let i = 0; i < 16; i++) v += 0.6 * x[0][i] * y[0][(i + s) % 16] + 0.4 * x[1][i] * y[1][(i + s) % 16]; return v; };
+    // Staying put is best when in doubt; whole beats come before half beats.
+    const options = [[0, 0], [8, 0.08], [4, 0.12], [12, 0.12], [2, 0.12], [14, 0.12], [6, 0.16], [10, 0.16]].map(([s, cost]) => ({ steps: s > 8 ? s - 16 : s, fit: fit(s), score: fit(s) - cost })).sort((p, q) => q.score - p.score);
+    return { steps: options[0].steps, before: fit(0), after: options[0].fit };
+  }
+
   // How loud a stretch is, against the track's own loud level.
   function loudAt(t, pos, sec = 8) {
     let s = 0, n = 0; for (let i = Math.max(0, Math.round(pos * t.fps)); i < Math.min(t.full.length, (pos + sec) * t.fps); i++) { s += t.full[i] ** 2; n++; }
@@ -361,6 +383,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, loudAt, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, loudAt, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

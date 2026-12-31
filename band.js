@@ -43,7 +43,8 @@ class SegueBand {
       if (p.next >= p.notes.length && !p.live.size) { this.parts.splice(this.parts.indexOf(p), 1); p.bus.disconnect(); }
     }
   }
-  note(p, { t, sound, gain, len, hz }, now) {
+  note(p, n, now) {
+    const { t, sound, gain, len, hz } = n;
     const c = this.ctx, end = t + (len ?? 0), g = c.createGain(), at = Math.max(t, now); g.connect(p.bus);
     if (len && end <= now) return;
     const keep = (n) => { p.live.add(n); n.onended = () => { p.live.delete(n); g.disconnect(); }; };
@@ -56,7 +57,7 @@ class SegueBand {
       g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(gain * 0.12, at + fade); g.gain.setValueAtTime(gain * 0.12, Math.max(at + fade, end - fade)); g.gain.linearRampToValueAtTime(0, end); f.connect(g);
       // Root and fifth only: they fit major and minor alike.
       [[2, -6], [2, 6], [3, 4], [4, -4]].forEach(([m, cents]) => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz * m; o.detune.value = cents; o.connect(f); o.start(at); o.stop(end + 0.05); keep(o); });
-    } else { const s = c.createBufferSource(); s.buffer = this.sounds[sound]; g.gain.value = gain; s.connect(g); s.start(at); keep(s); }
+    } else { const s = c.createBufferSource(); s.buffer = n.buffer ?? this.sounds[sound]; g.gain.value = gain; s.connect(g); s.start(at); if (n.cut) { g.gain.setValueAtTime(gain, at + n.cut - 0.02); g.gain.linearRampToValueAtTime(0, at + n.cut); s.stop(at + n.cut + 0.02); } keep(s); }
   }
 }
 if (typeof module !== 'undefined') module.exports = SegueBand;

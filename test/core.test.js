@@ -195,3 +195,11 @@ test('steady tones and pads do not hide the beat', () => {
   }
   assert.deepEqual(wrong, []);
 });
+
+test('grooves lock even when the grids disagree by half a beat', () => {
+  const rows = { k: 'x..x..x.x..x..x.', s: '....x.......x...', h: 'x.x.' };
+  for (const by of [0, 2, 4, -2]) {
+    const a = C.analyze(groove(96, rows, { bars: 24 })), b = C.analyze(groove(98, rows, { bars: 24 })), step = 15 / b.bpm, P = 15 / a.bpm, bar = 240 / b.bpm;
+    const g = C.lockGrooves(a, 0.2 + 32 * P, b, 0.2 + 4 * bar - by * step); assert.equal(((g.steps - by) % 16 + 16) % 16, 0, `moved ${g.steps}, wanted ${by}`); assert.ok(g.after > 0.9);
+  }
+});
