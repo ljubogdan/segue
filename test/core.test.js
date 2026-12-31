@@ -137,3 +137,36 @@ test('a drifting drummer is followed, a click track is not second-guessed', () =
   assert.equal(t.drifts, true);
   for (const at of [22, 44, 66, 88]) { const b = C.beatNear(t, at).time; assert.ok(phaseErr(wobble(b) - 0.2, 0.5) < 0.02, `${at}s off by ${phaseErr(wobble(b) - 0.2, 0.5)}`); }
 });
+
+// Something like speech: irregular syllables with pitch and formants, hiss and pauses.
+function talk(sec, seed) {
+  const SR = C.RATE, x = new Float32Array(Math.round(sec * SR)), r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let t = 0.1; t < sec - 0.4; t += 0.25 + r() * 0.7) for (const end = t + 1.2 + r() * 2.6; t < end && t < sec - 0.4;) {
+    const len = 0.09 + r() * 0.2, f0 = 105 + r() * 60, F = [300 + r() * 500, 900 + r() * 1300].map((f) => 2 * Math.sin(Math.PI * f / SR)), hiss = r() < 0.35, a = 0.25 + r() * 0.25, l = [0, 0], b = [0, 0]; let ph = 0;
+    for (let i = 0, n = len * SR, o = Math.round(t * SR); i < n && o + i < x.length; i++) { const u = i / n, src = ((ph += f0 * (1 - 0.15 * u) / SR) % 1) < 0.1 ? 1 : -0.11; F.forEach((g, k) => { b[k] += g * (src - l[k] - 0.15 * b[k]); l[k] += g * b[k]; }); x[o + i] += a * Math.sin(Math.PI * u) ** 0.6 * (0.25 * b[0] + 0.15 * b[1]) + (hiss && u < 0.35 ? a * 0.2 * (r() * 2 - 1) : 0); }
+    t += len + (r() < 0.3 ? 0.03 + r() * 0.09 : 0.01);
+  }
+  return x;
+}
+test('talking before and after the music is skipped', () => {
+  for (const [bpm, before, seed] of [[96, 31.4, 3], [124, 12.7, 5], [128, 48.2, 7], [104, 21.1, 11]]) {
+    const song = groove(bpm, { k: 'x...', s: '....x.......x...', h: '..x.', b: '..x...x...x...x.' }, { bars: 56, off: 0 }), end = before + 56 * 240 / bpm, x = new Float32Array(Math.round((end + 18) * C.RATE));
+    x.set(talk(before, seed)); x.set(song, Math.round(before * C.RATE)); x.set(talk(18, seed + 90), Math.round(end * C.RATE));
+    const t = C.analyze(x), bar = 240 / bpm;
+    assert.ok(Math.abs(t.bpm - bpm) < 0.1, `tempo ${t.bpm}`);
+    assert.ok(Math.abs(t.in - before) < 0.06, `${bpm}: comes in at ${t.in} instead of ${before}`);
+    assert.ok(Math.abs(t.out - end) < bar * 1.1, `${bpm}: ends at ${t.out} instead of ${end}`);
+    assert.ok(t.best >= t.in - 0.01 && C.mixOut(t, 32) + 32 * 60 / bpm < end + 0.1, 'would play into the talking');
+    for (const mode of ['beat', 'best']) { const m = C.planMix({ a: info[1], aPos: 50, aRate: 1, b: C.entry(t, mode), now: 0, beats: 16 }); assert.ok(m.bPos > before - 0.1, `${mode} starts in the talking, at ${m.bPos}`); }
+  }
+});
+test('music from the first second is not cut', () => {
+  for (const t of info) { assert.ok(t.in < 0.05, `in at ${t.in}`); assert.ok(t.out > t.duration - 5, `out at ${t.out} of ${t.duration}`); }
+  const calm = Float32Array.from({ length: C.RATE * 60 }, (_, i) => 0.3 * Math.sin(i * 0.11) * (1 + Math.sin(i / 9000))), q = C.analyze(calm);
+  assert.ok(q.in === q.start && q.out === q.end, 'a track without drums should be left whole');
+});
+test('the best part is the full-on section', () => {
+  const x = groove(124, { k: 'x...', h: '..x.' }, { bars: 80, off: 0 }), more = groove(124, { s: '....x..x....x..x', h: 'xxxx' }, { bars: 16, off: 0, noise: 0 }), bar = 240 / 124;
+  for (const from of [32, 56]) { const o = Math.round(from * bar * C.RATE); for (let i = 0; i < more.length && o + i < x.length; i++) x[o + i] += more[i] + (i < 16 * bar * C.RATE ? 0.15 * Math.sin(i * 0.25) : 0); }
+  assert.ok(Math.abs(C.analyze(x).best / bar - 32) < 0.1, `bar ${C.analyze(x).best / bar}`);
+});

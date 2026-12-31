@@ -26,7 +26,7 @@ function DJCore() {
     }
     const sorted = Float32Array.from(full).sort();
     const loud = sorted[Math.floor(n * 0.8)] || 0;
-    const out = { duration: x.length / sr, fps, low, full, high, onset, loud, bpm: 0, anchor: 0, down: 0, confidence: 0, phrase: 0, key: null, energy: 0, drop: 0, outro: 0, start: 0, end: x.length / sr };
+    const out = { duration: x.length / sr, fps, low, full, high, onset, loud, in: 0, out: x.length / sr, best: 0, bpm: 0, anchor: 0, down: 0, confidence: 0, phrase: 0, key: null, energy: 0, drop: 0, outro: 0, start: 0, end: x.length / sr };
     if (loud < 1e-4 || n < fps * 8) return out;
 
     // Onsets: sudden rises in level, weighted towards the bass.
@@ -76,12 +76,12 @@ function DJCore() {
 
   // Bars, phrases, drop and outro on the current beat grid. Pass keepDown to trust the downbeat already set.
   function layout(t, keepDown = false) {
-    t.phrase = 0; t.drop = t.start; t.outro = t.end;
+    t.phrase = 0; t.drop = t.in = t.best = t.start; t.outro = t.out = t.end;
     if (!steady(t)) return t;
     const P = 60 / t.bpm, n = t.full.length, beats = Math.floor((t.duration - t.anchor) / P);
     const e = (v, i) => { let s = 0; const from = Math.round((t.anchor + i * P) * t.fps), to = Math.min(n, from + Math.round(P * t.fps)); for (let j = Math.max(0, from); j < to; j++) s += v[j]; return s / (P * t.fps) / 63.75; };
-    const L = [], F = [], score = [0, 0, 0, 0];
-    for (let i = 0; i < beats; i++) { L.push(e(t.low, i)); F.push(e(t.full, i)); }
+    const L = [], F = [], H = [], score = [0, 0, 0, 0];
+    for (let i = 0; i < beats; i++) { L.push(e(t.low, i)); F.push(e(t.full, i)); H.push(e(t.high, i)); }
     if (!keepDown) {
       // Downbeat: arrangement changes usually land on the first beat of a bar.
       for (let i = 4; i + 4 <= beats; i++) for (const v of [L, F]) {
@@ -90,8 +90,31 @@ function DJCore() {
       }
       t.down = score.indexOf(Math.max(...score));
     }
-    structure(t, L, F, beats);
+    groove(t, beats);
+    structure(t, L, F, H, beats);
     return t;
+  }
+
+  // Where the beat really starts and stops. Talking, film scenes and ambient intros have no steady beat,
+  // so their onsets don't pile up on the beat.
+  function groove(t, beats) {
+    const P = 60 / t.bpm, at = (i) => t.anchor + i * P, win = [];
+    for (let i = 0; i + 16 <= beats; i += 4) win.push(fold(t, at(i), at(i + 16), t.drifts ? undefined : t.anchor, 0.1).contrast);
+    if (win.length < 6) return;
+    const body = [...win].sort((a, b) => a - b)[win.length >> 1], limit = Math.max(2.4, body * 0.4);
+    if (body < 3) return; // no steady drums anywhere, so nothing to go by
+    const on = win.map((c) => c > limit), run = (k, d) => on[k] && on[k + d] && on[k + 2 * d];
+    const first = on.findIndex((_, k) => run(k, 1)), last = on.findLastIndex((_, k) => run(k, -1));
+    if (first < 0 || last <= first) return;
+    // Inside those windows, find the first and last beats that are actually hit.
+    const hit = (i) => { let m = 0; for (let j = Math.max(0, Math.round((at(i) - 0.12 * P) * t.fps)); j <= (at(i) + 0.12 * P) * t.fps && j < t.onset.length; j++) m = Math.max(m, t.onset[j]); return m; };
+    const typical = (a) => { const v = Array.from({ length: 16 }, (_, k) => hit(a + k)).sort((x, y) => x - y); return v[8] * 0.5; };
+    const past = (i) => (((i - t.down) % 4) + 4) % 4; // beats since the last downbeat
+    let a = first * 4, b = last * 4 + 16; const la = typical(a + 16), lb = typical(last * 4 - 8);
+    while (a < first * 4 + 16 && [0, 1, 2, 3].filter((k) => hit(a + k) > la).length < 3 + (hit(a) > la ? 0 : 9)) a++;
+    while (b > last * 4 && [1, 2, 3, 4].filter((k) => hit(b - k) > lb).length < 3 + (hit(b - 1) > lb ? 0 : 9)) b--;
+    t.in = at(a) - t.start < 2 * P ? t.start : at(a + (4 - past(a)) % 4); t.out = Math.min(t.end, at(b + 1 - past(b + 1)));
+    if (t.out - t.in < 32 * P) { t.in = t.start; t.out = t.end; }
   }
 
   // Beat grid corrections made by hand. They switch off the local drift correction.
@@ -114,20 +137,30 @@ function DJCore() {
   }
 
   // 32-beat phrases, the drop, and the point where the outro begins.
-  function structure(t, L, F, beats) {
+  function structure(t, L, F, H, beats) {
+    const M = F.map((f, i) => Math.sqrt(Math.max(0, f * f - L[i] * L[i])));
     const P = 60 / t.bpm, avg = (v, a, b) => { a = Math.max(0, a); b = Math.min(beats, b); let s = 0; for (let i = a; i < b; i++) s += v[i]; return b > a ? s / (b - a) : 0; };
     const score = new Array(8).fill(0);
     for (let i = t.down + 4, bar = 1; i + 8 <= beats; i += 4, bar++) for (const v of [L, F]) score[bar % 8] += (avg(v, i, i + 8) - avg(v, i - 8, i)) ** 2;
     t.phrase = score.indexOf(Math.max(...score));
     const level = (i) => avg(L, i, i + 16) + avg(F, i, i + 16);
     // The outro starts where the energy drops for good. A breakdown comes back up, so it doesn't count.
-    const stays = (i) => { for (let j = i; j + 16 <= beats && t.anchor + j * P < t.end - 4 * P; j += 16) if (level(j) > 0.85 * level(i - 16)) return false; return true; };
+    const stays = (i) => { for (let j = i; j + 16 <= beats && t.anchor + j * P < t.out - 12 * P; j += 16) if (level(j) > 0.85 * level(i - 16)) return false; return true; };
+    const length = t.out - t.in, phrases = [];
     let up = 0.12, fall = 0.12;
     for (let i = t.down + t.phrase * 4; i < beats; i += 32) {
       const at = t.anchor + i * P, d = level(i) - level(i - 16);
-      if (i >= 16 && at < t.duration * 0.4 && d > up) { up = d; t.drop = at; }
-      if (at > t.duration * 0.6 && at < t.end - 16 * P && -d > fall && stays(i)) { fall = -d; t.outro = at; }
+      if (at < t.in - P) continue;
+      if (i >= 16 && at < t.in + length * 0.4 && d > up) { up = d; t.drop = at; }
+      if (at > t.in + length * 0.6 && at < t.out - 16 * P && -d > fall && stays(i)) { fall = -d; t.outro = at; }
+      if (at <= t.in + length * 0.6 && at <= t.out - 64 * P) phrases.push({ at, v: [avg(L, i, i + 32), avg(M, i, i + 32), avg(H, i, i + 32)] });
     }
+    // The best part: the first phrase that is about as strong as the track gets, with enough left to play.
+    // Bass, mids and highs each count against their own peak, or the kick drum would drown out the rest.
+    const top = [0, 1, 2].map((k) => Math.max(1e-9, ...phrases.map((p) => p.v[k]))), power = (p) => p.v.reduce((s, v, k) => s + v / top[k], 0), peak = Math.max(...phrases.map(power));
+    t.best = Math.max(t.in, phrases.find((p) => power(p) > peak * 0.95)?.at ?? t.in);
+    if (t.drop < t.in) t.drop = t.in;
+    t.outro = Math.min(t.outro, t.out);
   }
 
   // Musical key from the pitch-class profile (Krumhansl), shown as a Camelot code.
@@ -219,7 +252,15 @@ function DJCore() {
   // When to leave a track: at the outro, before the end, or after the chosen play time.
   function mixOut(t, beats, maxPlay = Infinity, entered = t.start) {
     const len = steady(t) ? beats * 60 / t.bpm : 6;
-    return Math.max(Math.min(entered + 10, t.end - len), Math.min(t.outro, t.end - len, entered + maxPlay));
+    const out = t.out ?? t.end;
+    return Math.max(Math.min(entered + 10, out - len), Math.min(t.outro, out - len, entered + maxPlay));
+  }
+
+  // The track as seen from where it should come in: 'start', 'beat' or 'best'.
+  function entry(t, mode) {
+    if (mode === 'start') return { ...t, drop: t.start };
+    const start = t.in ?? t.start;
+    return { ...t, start, drop: mode === 'best' ? t.best ?? start : start };
   }
 
   // Transition styles:
@@ -227,7 +268,7 @@ function DJCore() {
   //  filter - shorter, the old track leaves through a filter, when the keys clash
   //  echo   - the old track echoes out and the new one lands on its drop, when tempos can't match
   function planMix({ a, aPos, aRate, b, now, from = aPos, beats = 32, phrase = false, style, lock = false }) {
-    const min = Math.max(from, aPos + 0.25 * aRate), left = (p) => (a.duration - p) / aRate;
+    const min = Math.max(from, aPos + 0.25 * aRate), over = a.out > min ? a.out + 0.1 : a.duration, left = (p) => (over - p) / aRate;
     const beat = steady(a) ? 60 / (a.bpm * aRate) : 0.5;
     const rate = steady(a) && steady(b) ? matchRate(a.bpm * aRate, b) : 0;
     const synced = rate > 0 && Math.abs(rate - 1) <= 0.08;
@@ -297,6 +338,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

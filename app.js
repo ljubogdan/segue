@@ -289,7 +289,7 @@ class Deck {
     if (token !== this.token) return false;
     const ch = [0, 1].map((c) => buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)).slice());
     this.node.port.postMessage({ load: ch }, ch.map((c) => c.buffer));
-    this.buffer = { duration: buffer.duration }; this.cue = this.pos = this.entered = track.info.start;
+    this.buffer = { duration: buffer.duration }; this.cue = this.pos = this.entered = C.entry(track.info, enter()).drop;
     this.trim.gain.value = clamp(0.2 / (track.info.loud || 0.2), 0.3, 2.5); // even out loudness between tracks
     for (const k in CONTROLS) this.set(k, CONTROLS[k][3]);
     this.label();
@@ -315,7 +315,7 @@ class Deck {
     this.playing = true;
     this.label();
   }
-  ended() { this.voice = 0; this.padsOff(); this.slip = null; this.pos = this.track.info.start; this.playing = false; this.loop = null; lastEnded = this; this.auto = true; this.label();
+  ended() { this.voice = 0; this.padsOff(); this.slip = null; this.pos = this.cue; this.playing = false; this.loop = null; lastEnded = this; this.auto = true; this.label();
     if (auto && !mix && other(this).playing) setX(this === A ? 1 : 0); // don't leave the crossfader on a silent deck
   }
   stopAt(t) { this.node.port.postMessage({ stop: Math.round(t * ctx.sampleRate) }); }
@@ -372,7 +372,7 @@ function setX(v) {
 const main = () => { const p = decks.filter((d) => d.playing); return p.length === 2 ? (xf < 0.5 ? A : B) : p[0] ?? null; };
 
 // ---------- library ----------
-const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 3;
+const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 4;
 const LONGEST = 45 * 60; // seconds; a decoded hour takes over a gigabyte
 const usable = (t) => t.info && !t.bad && t.info.duration <= LONGEST && (t.demo !== undefined || t.file || t.granted);
 async function fileOf(t) { return t.file ?? t.handle.getFile(); }
@@ -498,7 +498,7 @@ async function reconnect() { if (tracks.some((t) => t.handle && !t.file && !t.gr
 async function restore() {
   if (!await Store.open()) return;
   roots.push(...(await Store.all('roots')).filter((r) => r.handle));
-  const sound = (i) => i && ['bpm', 'anchor', 'down', 'phrase', 'confidence', 'duration', 'fps', 'start', 'end', 'drop', 'outro', 'energy', 'loud'].every((k) => Number.isFinite(i[k]));
+  const sound = (i) => i && ['bpm', 'anchor', 'down', 'phrase', 'confidence', 'duration', 'fps', 'start', 'end', 'in', 'out', 'best', 'drop', 'outro', 'energy', 'loud'].every((k) => Number.isFinite(i[k]));
   for (const { version, ...t } of await Store.all('tracks')) {
     if (tracks.some((x) => x.id === t.id)) continue;
     const ok = version === VERSION && sound(t.info), name = nameOf(String(t.id).split('|')[0]);
@@ -565,6 +565,7 @@ async function loadTo(d, t) {
 // ---------- automix ----------
 const maxPlay = () => +$('maxplay').value || Infinity;
 const beats = () => +$('beats').value;
+const enter = () => $('enter').value;
 // Journey builds up, peaks and breathes, over and over.
 const wanted = () => +$('energy').value || [4, 5, 6, 7, 8, 9, 8, 6][log.length % 8];
 function setAuto(on) { auto = on; $('auto').setAttribute('aria-pressed', on); }
@@ -585,11 +586,11 @@ function played(t) { history.unshift(t); log.push({ t, at: Date.now() }); recent
 const leaveAt = (d) => C.mixOut(d.track.info, beats(), maxPlay(), d.entered);
 
 function beginMix(from, to, soon) {
-  const a = from.track.info, now = ctx.currentTime, pos = from.at(now);
-  const opts = { a, aPos: pos, aRate: from.rate, b: to.track.info, now, beats: beats(), phrase: !soon, lock: from.lock && to.lock, from: soon ? pos : Math.max(pos, leaveAt(from)) };
+  const a = from.track.info, b = C.entry(to.track.info, enter()), now = ctx.currentTime, pos = from.at(now);
+  const opts = { a, aPos: pos, aRate: from.rate, b, now, beats: beats(), phrase: !soon, lock: from.lock && to.lock, from: soon ? pos : Math.max(pos, leaveAt(from)) };
   let plan = C.planMix(opts);
   // Every fifth blend becomes an echo into the drop, to keep the set from getting predictable.
-  if (plan.kind === 'blend' && ++mixes % 5 === 0 && to.track.info.drop > to.track.info.start + 5) plan = C.planMix({ ...opts, style: 'echo' });
+  if (plan.kind === 'blend' && ++mixes % 5 === 0 && b.drop > b.start + 5) plan = C.planMix({ ...opts, style: 'echo' });
   from.ease = false;
   to.padsOff(); to.flat(); to.setRate(plan.bRate);
   if (plan.kind === 'echo') from.delay.delayTime.value = from.bpm ? 45 / from.bpm : 0.375; else to.set('low', -1);
@@ -673,7 +674,7 @@ $('tracklist').onclick = () => {
   const zero = rec.at && log.some((x) => x.at >= rec.at) ? rec.at : log[0].at;
   save(new Blob([log.filter((x) => x.at >= zero || x === log[0]).map((x) => `${fmt(Math.max(0, x.at - zero) / 1000)}  ${x.t.artist ? x.t.artist + ' - ' : ''}${x.t.title}`).join('\n') + '\n'], { type: 'text/plain' }), `Segue ${stamp(zero)} tracklist.txt`);
 };
-for (const id of ['beats', 'maxplay', 'energy']) { if (settings[id]) $(id).value = settings[id]; $(id).addEventListener('change', () => remember(id, $(id).value)); }
+for (const id of ['beats', 'maxplay', 'enter', 'energy']) { if (settings[id]) $(id).value = settings[id]; $(id).addEventListener('change', () => remember(id, $(id).value)); }
 document.querySelector('.scroll').addEventListener('scroll', renderList, { passive: true }); addEventListener('resize', renderList);
 // Headphone settings
 $('audiobtn').onclick = () => $('audio').showModal();
@@ -732,6 +733,8 @@ function overview(d) {
   }
   g.drawImage(d.cache, 0, 0, w, h);
   const X = (s) => s / t.duration * w, pos = X(d.at());
+  g.fillStyle = '#0b0c0dc8'; g.fillRect(0, 0, X(t.in), h); g.fillRect(X(t.out), 0, w, h); // no beat here, so Automix skips it
+  g.fillStyle = '#fff'; g.beginPath(); g.moveTo(X(t.best) - 4, h); g.lineTo(X(t.best) + 4, h); g.lineTo(X(t.best), h - 6); g.fill(); // best part
   g.fillStyle = '#0b0c0da0'; g.fillRect(0, 0, pos, h);
   if (d.loop) { g.fillStyle = '#ffffff50'; g.fillRect(X(d.loop.from), 0, X(d.loop.to - d.loop.from), h); }
   d.track.cues.forEach((c, i) => { if (c != null) { g.fillStyle = PADS[i]; g.fillRect(X(c) - 1, 0, 3, 8); } });

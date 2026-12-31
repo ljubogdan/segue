@@ -15,9 +15,10 @@
   <div id="status" role="status"></div>
   <label>Transition <select id="beats"><option value="16">16 beats</option><option value="32" selected>32 beats</option><option value="64">64 beats</option></select></label>
   <label>Play time <select id="maxplay"><option value="0">Full track</option><option value="150">2:30</option><option value="90">1:30</option><option value="45">0:45</option></select></label>
+  <label title="Where the next track comes in">Start at <select id="enter"><option value="start">Beginning</option><option value="beat">First beat</option><option value="best" selected>Best part</option></select></label>
   <label>Energy <select id="energy"><option value="0" selected>Journey</option><option value="3">Chill</option><option value="6">Groove</option><option value="9">Peak</option></select></label>
   <button id="rec" aria-pressed="false" title="Record the mix to a file">Record</button>
-  <button id="audiobtn" title="Headphone cueing">Headphones</button>
+  <button id="audiobtn" title="Headphones" aria-label="Headphones"><svg viewBox="0 0 20 18"><path d="M2 12V9a8 8 0 0 1 16 0v3"/><path d="M2 11h3v5H3.500a1.500 1.500 0 0 1-1.500-1.500zM18 11h-3v5h1.500a1.500 1.500 0 0 0 1.500-1.500z"/></svg></button>
 </header>
 <canvas id="waves" aria-label="Scrolling waveforms. Click to jump."></canvas>
 <main>

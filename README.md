@@ -21,6 +21,7 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 - **Track selection** by tempo, key and energy, without repeating recent tracks. Queued tracks always go first. The *Journey* setting builds up, peaks and breathes over a run of tracks; *Chill*, *Groove* and *Peak* hold one level.
 - **Beat matching** by tempo, beat, bar and 32-beat phrase.
 - **Drops on time**: when a track has a clear drop, it lands as the old track leaves.
+- **No dead weight**: talking, film scenes and long ambient intros are skipped, at both ends of a track. *Start at* decides whether the next track comes in at its beginning, its first beat or its best part.
 - **Three transitions**, chosen to suit the pair:
   - *Blend*: a long mix with a bass swap, when the keys work together.
   - *Filter*: a shorter mix that filters the old track out, when the keys clash.

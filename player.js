@@ -83,7 +83,7 @@ function SeguePlayer() {
         }
         if (m.rate) this.rates.push(m.rate);
         if (m.stop !== undefined && v) v.stop = Math.max(currentFrame, m.stop);
-        if (m.ask) this.port.postMessage({ frame: v?.time ?? currentFrame, pos: v?.pos, head: v?.head });
+        if (m.ask) this.asked = true; // answered after the next block, once pending commands are in
       };
     }
     process(_, [out]) {
@@ -96,6 +96,7 @@ function SeguePlayer() {
         if (v) { v.pos += (rate - v.rate) * (v.time - Math.max(at, v.start)); v.rate = rate; }
       }
       this.voices = this.voices.filter((v) => { const alive = v.render(out, currentFrame, n); if (!alive && v === this.now) this.port.postMessage({ ended: v.id }); return alive; });
+      if (this.asked) { this.asked = false; const v = this.now; this.port.postMessage({ frame: v?.time ?? currentFrame, pos: v?.pos, head: v?.head }); }
       return true;
     }
   };
