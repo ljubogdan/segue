@@ -28,6 +28,13 @@ test('hears where somebody sings', () => {
   const { e } = listen({ chords: [[9, 1], [5, 0], [0, 0], [7, 0]], bars: 48, sings: (b) => b % 64 >= 32 }), P = 0.5;
   for (let s = 0; s < 160; s += 32) { const v = Ear.leadAt(e, (s + 3) * P, 26 * P); assert.ok(s % 64 ? v > 0.6 : v < 0.25, `beat ${s}: ${v}`); }
 });
+test('writes down the bassline', () => {
+  const sr = C.RATE, P = 0.5, n = 128 * P * sr, L = new Float32Array(n), roots = [9, 5, 0, 7];
+  let ph = 0; for (let i = 0; i < n; i++) { const t = i / sr, b = t / P, x = (b % 1) * P, h = Math.floor(b * 2), root = roots[Math.floor(b / 4) % 4], minor = root === 9, d = [0, 0, 7, 0, minor ? 3 : 4, minor ? 3 : 4, 7, 0][h % 8]; ph += 440 * 2 ** ((28 + ((root + d - 28) % 12 + 12) % 12 - 69) / 12) / sr; L[i] = 0.3 * Math.sin(2 * Math.PI * ph) + 0.5 * Math.sin(2 * Math.PI * (52 * x + 3 * (1 - Math.exp(-x * 40)))) * Math.exp(-x * 14); for (const q of [0, minor ? 3 : 4, 7]) L[i] += 0.05 * Math.sin(2 * Math.PI * 440 * 2 ** ((60 + root + q - 69) / 12) * t); }
+  const e = Ear.listen([L], { bpm: 120, confidence: 9, anchor: 0, down: 0, duration: n / sr, key: { root: 9, minor: true } }, sr); let right = 0, told = 0;
+  for (let h = 0; h < 250; h++) { const pos = (h + 0.3) * P / 2, v = Ear.lowAt(e, pos); if (v === null) continue; told++; const root = roots[Math.floor(h / 8) % 4], minor = root === 9; right += v === (root + [0, 0, 7, 0, minor ? 3 : 4, minor ? 3 : 4, 7, 0][h % 8]) % 12; }
+  assert.ok(told > 130, `only ${told} told`); assert.ok(right / told > 0.8, `${right} of ${told}`);
+});
 test('moves chords along with the pitch and survives odd input', () => {
   const { e } = listen({ chords: [[9, 1]] });
   assert.equal(Ear.chordAt(e, 10, 1).root, 10); assert.equal(Ear.chordAt(e, 10, -1).root, 8);

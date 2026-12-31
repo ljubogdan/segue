@@ -17,7 +17,7 @@ function SegueEar() {
     const L = channels[0], R = channels[1] ?? L, P = 60 / t.bpm, beats = Math.floor((t.duration - t.anchor) / P);
     if (beats < 16) return null;
     const h = harmony(L, R, t, sr, P, beats);
-    return { from: t.anchor, step: P, tuning: h.tuning, key: home(h, t.key), clear: h.sure.reduce((s, x) => s + x, 0) / beats > 72, // chords this plain can be followed in any key
+    return { from: t.anchor, step: P, tuning: h.tuning, key: home(h, t.key), ...bassline(h, home(h, t.key)), clear: h.sure.reduce((s, x) => s + x, 0) / beats > 72, // chords this plain can be followed in any key
       chord: h.chord, sure: h.sure, lead: lead(L, R, t, sr, P, beats) };
   }
 
@@ -29,12 +29,29 @@ function SegueEar() {
     return best.v > 0.75 ? { root: best.root, minor: best.minor } : null;
   }
 
+  // The song's own bassline, one note for every half beat: pitch class, or -1 where it can't be told.
+  function bassline({ deep, chord, sure }, key) {
+    const n = deep.length, usual = new Float64Array(12), share = deep.map((v) => { const all = v.reduce((s, x) => s + x, 0); return all > 0 ? v.map((x) => x / all) : v; });
+    for (const v of share) for (let p = 0; p < 12; p++) usual[p] += v[p] / n;
+    const scale = key && (key.minor ? [0, 2, 3, 5, 7, 8, 10, 11] : [0, 2, 4, 5, 7, 9, 10, 11]).map((d) => (key.root + d) % 12), low = [];
+    for (let i = 0; i < n; i++) {
+      const b = i >> 1, c = chord[b], tones = [c % 12, (c + (c > 11 ? 3 : 4)) % 12, (c + 7) % 12], v = new Float64Array(12);
+      // A bassline repeats after four or eight bars, so what is heard there counts too. A kick drum always sounds the same note, so what is always there counts less.
+      for (const [d, w] of [[0, 1], [32, 0.35], [-32, 0.35], [64, 0.25], [-64, 0.25]]) if (share[i + d]) for (let p = 0; p < 12; p++) v[p] += w * share[i + d][p];
+      let best = -1, next = 0, top = 0; for (let p = 0; p < 12; p++) { const x = v[p] - 0.7 * usual[p] + (p === tones[0] ? 0.3 : tones.includes(p) ? 0.12 : 0) - (scale && !scale.includes(p) ? 0.35 : 0); if (x > top) { next = top; top = x; best = p; } else if (x > next) next = x; }
+      low.push(best >= 0 && sure[b] > 40 && share[i][best] > 0.12 && top > 0.35 && top > next * 1.12 ? best : -1);
+    }
+    // Only notes that come back in the repeat, or that sit on the root of the chord, are trusted.
+    return { low: low.map((x, i) => (x >= 0 && (x === chord[i >> 1] % 12 || [32, -32, 64, -64].some((d) => low[i + d] === x)) ? x : -1)) };
+  }
+
   function harmony(L, R, t, sr, P, beats) {
-    const N = 4096, win = window(N), re = new Float64Array(N), im = new Float64Array(N), found = [];
+    const N = 4096, win = window(N), re = new Float64Array(N), im = new Float64Array(N), found = [], halves = [];
     let cs = 0, sn = 0;
     for (let b = 0; b < beats; b++) {
       const list = [];
       for (const half of [0, 0.5]) {
+        const mark = list.length; halves.push([]);
         const o = Math.round((t.anchor + (b + half) * P) * sr); if (o < 0 || o + N > L.length) continue;
         for (let i = 0; i < N; i++) { re[i] = (L[o + i] + R[o + i]) * win[i]; im[i] = 0; }
         fft(re, im);
@@ -44,6 +61,7 @@ function SegueEar() {
           const p = 69 + 12 * Math.log2((i - 1 + 0.5 * (l - r) / (l - 2 * m + r || 1)) * sr / N / 440), w = Math.sqrt(m);
           list.push(p, w); if (p > 45) { cs += w * Math.cos(2 * Math.PI * p); sn += w * Math.sin(2 * Math.PI * p); }
         }
+        halves[halves.length - 1] = list.slice(mark);
       }
       found.push(list);
     }
@@ -69,7 +87,8 @@ function SegueEar() {
     for (let b = beats - 1; b >= 0; b--) { chord[b] = c; c = back[b][c]; }
     // How well the chord explains what is heard for as long as it lasts.
     for (let b = 0, e; b < beats; b = e) { e = b + 1; while (e < beats && chord[e] === chord[b] && e - b < 8) e++; const sum = new Float64Array(12); for (let i = b; i < e; i++) for (let k = 0; k < 12; k++) sum[k] += all[i][k]; const v = Math.round(100 * Math.max(0, like(sum, TRIADS[chord[b]]))); for (let i = b; i < e; i++) sure[i] = v; }
-    return { chord, sure, tuning: Math.round(tuning * 1000) / 1000 };
+    const deep = halves.map((list) => { const v = new Float64Array(12); for (let i = 0; i < list.length; i += 2) { const p = list[i] - tuning, n = Math.round(p); if (p < 52) v[((n % 12) + 12) % 12] += list[i + 1] ** 2 * Math.max(0, 1 - 1.8 * Math.abs(p - n)); } return v; });
+    return { deep, chord, sure, tuning: Math.round(tuning * 1000) / 1000 };
   }
 
   // A singer or a soloist sits in the middle of the stereo picture and doesn't repeat every bar like the backing does.
@@ -106,8 +125,11 @@ function SegueEar() {
   const beatAt = (e, pos) => Math.min(e.chord.length - 1, Math.max(0, Math.floor((pos - e.from) / e.step + 0.1)));
   function chordAt(e, pos, shift = 0) { const i = beatAt(e, pos), c = e.chord[i]; return { root: (c % 12 + shift + 12) % 12, minor: c > 11, sure: e.sure[i] / 100, tuning: e.tuning }; }
   function mean(list, e, pos, sec) { let s = 0, n = 0; for (let i = beatAt(e, pos), z = Math.max(i + 1, Math.ceil((pos + sec - e.from) / e.step - 0.1)); i < z && i < list.length; i++) { s += list[i]; n++; } return n ? s / n / 100 : 0; }
+  // The bass note at a moment (null where it isn't clear), and how much of a stretch is clear.
+  function lowAt(e, pos, shift = 0) { const v = e.low?.[Math.floor((pos - e.from) / e.step * 2 + 0.1)] ?? -1; return v < 0 ? null : (v + shift + 12) % 12; }
+  function lowSure(e, pos, beats) { if (!e?.low) return 0; const i = Math.floor((pos - e.from) / e.step * 2 + 0.1); let ok = 0; for (let k = 0; k < beats * 2; k++) ok += (e.low[i + k] ?? -1) >= 0; return ok / (beats * 2); }
   // How much singing or soloing there is in a stretch, and how clear its chords are. Both 0 to 1.
   const leadAt = (e, pos, sec) => (e ? mean(e.lead, e, pos, sec) : 0), sureAt = (e, pos, sec) => (e ? mean(e.sure, e, pos, sec) : 0);
-  return { listen, chordAt, leadAt, sureAt };
+  return { listen, lowAt, lowSure, chordAt, leadAt, sureAt };
 }
 if (typeof module !== 'undefined') module.exports = SegueEar();

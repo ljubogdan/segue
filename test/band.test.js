@@ -6,11 +6,11 @@ const Brain = require('../brain.js')(C);
 
 // A track with levels and an ear: chords change every bar, `lead` and `quiet` are functions of the beat.
 const CHORDS = [21, 5, 0, 7]; // A minor, F, C, G
-function track(bpm, { lead = () => 0, quiet = () => false, sure = 90, beats = 288 } = {}) {
+function track(bpm, { lead = () => 0, quiet = () => false, sure = 90, beats = 288, walks = true } = {}) {
   const P = 60 / bpm, fps = 100, n = Math.round(beats * P * fps), of = (f, hit = 0) => Uint8Array.from({ length: n }, (_, i) => { const b = i / fps / P, x = b % 1; return f(Math.floor(b)) * (hit === 1 ? 0.5 + 1.3 * Math.exp(-x * 7) : hit === 2 ? 0.6 + 1.6 * Math.exp(-x * 9) * (Math.floor(b) % 2) : 1); }), duration = beats * P;
   const parts = Array.from({ length: beats / 16 }, (_, i) => ({ at: i * 16 * P, power: i % 6 === 5 ? 0.6 : 0.9, bass: 0.9 }));
   return { bpm, confidence: 8, anchor: 0, down: 0, phrase: 0, drifts: false, duration, start: 0, end: duration, in: 0, out: duration, drop: 64 * P, best: 64 * P, outro: duration, key: { root: 9, minor: true }, parts, fps, onset: new Uint16Array(n), loud: 0.2, full: of((b) => (quiet(b) ? 6 : 64)), low: of((b) => (quiet(b) ? 2 : 38), 1), high: of((b) => (quiet(b) ? 2 : 22), 2),
-    ear: { from: 0, step: P, tuning: 0.1, key: { root: 9, minor: true }, chord: Array.from({ length: beats }, (_, b) => CHORDS[(b >> 2) % 4]), sure: new Array(beats).fill(sure), lead: Array.from({ length: beats }, (_, b) => 100 * lead(b)) } };
+    ear: { from: 0, step: P, tuning: 0.1, key: { root: 9, minor: true }, chord: Array.from({ length: beats }, (_, b) => CHORDS[(b >> 2) % 4]), sure: new Array(beats).fill(sure), low: Array.from({ length: beats * 2 }, (_, i) => { const c = CHORDS[(i >> 3) % 4], third = c > 11 ? 3 : 4; return walks ? (c + [0, 0, 7, 0, third, third, 0, 7][i % 8]) % 12 : -1; }), lead: Array.from({ length: beats }, (_, b) => 100 * lead(b)) } };
 }
 const FADES = Object.keys(M).filter((k) => M[k].type === 'fade'), all = [...FADES, 'blend', 'filter'];
 function mix(wish, a, b, over = {}) {
@@ -55,8 +55,17 @@ test('the bass only plays where the songs leave room for it', () => {
   assert.ok(played > 20);
 });
 test('soft basses creep in, the others start with a punch', () => {
-  const a = track(124), line = (bass) => Brain.touchNotes({ at: 0, beats: 16, kind: 'bass', bass }, Array.from({ length: 17 }, (_, k) => k / 2), a, 0, 0).filter((e) => e.sound === 'bass');
-  for (const kind of Object.keys(Brain.BASSES)) { const x = line(kind), full = Math.max(...x.map((e) => e.gain)); assert.ok(x.length > 5, kind); if (Brain.softly(kind, 16)) { assert.ok(x[0].gain < 0.55 * full && x.at(-1).gain < 0.95 * full, `${kind} jumps in`); x.forEach((e, i) => { if (i) assert.ok(e.open - x[i - 1].open < 0.55, `${kind} jumps at ${e.t}`); }); } else assert.ok(x[0].gain > 0.75 * full, kind); }
+  const a = track(124), line = (bass) => Brain.touchNotes({ at: 16 * 60 / 124, beats: 16, kind: 'bass', bass }, Array.from({ length: 17 }, (_, k) => k / 2), a, 0, 0).filter((e) => e.sound === 'bass');
+  for (const kind of Object.keys(Brain.BASSES)) { const x = line(kind), full = Math.max(...x.map((e) => e.gain)); assert.ok(x.length > 5, kind); if (Brain.softly(kind, 16)) { assert.ok(x[0].gain < 0.55 * full && x.at(-1).gain < 0.95 * full, `${kind} jumps in`); x.forEach((e, i) => { if (i) assert.ok(e.open - x[i - 1].open < 0.55, `${kind} jumps at ${e.t}`); }); } else assert.ok(x[0].gain > 0.7 * full, kind); }
+});
+test('the bass plays the line of the song, and nothing at all when it is unclear', () => {
+  const a = track(124), P = 60 / 124, line = Brain.lineOf(a, 32 * P, 16); let n = 0;
+  line.forEach((beat, k) => beat.forEach((x) => { n++; assert.equal(x.note % 12, a.ear.low[2 * (32 + k) + (x.s >> 1)]); assert.ok(x.note >= 28 && x.note <= 43); }));
+  assert.ok(n >= 16 && new Set(line.flat().map((x) => x.note)).size > 4, 'too plain');
+  const vague = track(124, { walks: false }); assert.equal(Brain.lineOf(vague, 32 * P, 16), null);
+  const flat = track(124); flat.ear.low.fill(9); assert.equal(Brain.lineOf(flat, 32 * P, 16), null, 'one note over and over is not a line');
+  for (let c = 0.05; c < 1; c += 0.1) assert.ok(!Brain.touches(vague, 0, vague.duration - 20, 'wild', c, { level: 'more' }).some((x) => x.kind === 'bass'));
+  for (const kind of ['blend', 'handoff']) { const { m, p } = mix(kind, vague, vague); assert.ok(!p.lent && !Brain.score(p, m, null).some((e) => e.sound === 'bass')); }
 });
 test('nobody guesses: unclear chords mean no melody, and Off means off', () => {
   const vague = () => track(124, { sure: 20 }), { m, p } = mix('blend', vague(), vague()); assert.ok(Brain.score(p, m, null).every((e) => e.note === undefined));
