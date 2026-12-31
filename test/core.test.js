@@ -77,3 +77,48 @@ test('lands the drop when the old track is gone', () => {
   const m = C.planMix({ a: info[1], aPos: 50, aRate: 1, b: info[2], now: 0, beats: 16, phrase: true, style: 'blend' });
   assert.ok(Math.abs(m.bPos + m.dur * m.bRate - info[2].drop) < 0.05);
 });
+
+// Rougher material than four-on-the-floor. Letters are 16 steps: k kick, s snare, h hat, b bass note.
+function groove(bpm, rows, { bars = 40, swing = 0, noise = 0.01, off = 0.2 } = {}) {
+  const SR = C.RATE, step = 15 / bpm, x = new Float32Array(Math.ceil((bars * 16 * step + off + 1) * SR));
+  let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 1073741824 - 1;
+  const hit = { k: (t) => 0.8 * Math.sin(2 * Math.PI * (50 * t + 4 * (1 - Math.exp(-t * 35)))) * Math.exp(-t * 10), s: (t) => (0.5 * rnd() + 0.2 * Math.sin(1200 * t)) * Math.exp(-t * 16), h: (t) => 0.12 * rnd() * Math.exp(-t * 50), b: (t) => 0.35 * Math.sin(2 * Math.PI * 65 * t) * Math.exp(-t * 5) };
+  for (let i = 0; i < bars * 16; i++) for (const [name, row] of Object.entries(rows)) {
+    const quiet = Math.floor(i / 16) < 8 && name === 'b';
+    if (row[i % row.length] !== 'x' || quiet) continue;
+    const at = Math.round((off + (i + (i % 2 ? swing : 0)) * step) * SR);
+    for (let j = 0; j < SR * 0.35 && at + j < x.length; j++) x[at + j] += hit[name](j / SR);
+  }
+  for (let i = 0; i < x.length; i++) x[i] += noise * rnd();
+  return x;
+}
+const GROOVES = {
+  'house 122': [122, { k: 'x...', s: '....x.......x...', h: '..x.', b: '..xx..x...x..x..' }],
+  'pop 104': [104, { k: 'x.......x.x.....', s: '....x.......x...', h: 'x.', b: 'x...x...x...x...' }],
+  'hip hop 92, swung': [92, { k: 'x..x......x.....', s: '....x.......x...', h: 'x.', b: 'x..x......x.....' }, { swing: 0.25 }],
+  'reggaeton 95': [95, { k: 'x...', s: '...x..x.', h: 'x.', b: 'x..x..x.' }],
+  'techno 138': [138, { k: 'x...', h: '..x.', b: '.xxx' }],
+  'drums and busy bass 126': [126, { k: 'x...', s: '....x.......x...', h: '..x.', b: '..x...x...x...x.' }],
+  'breakbeat 130': [130, { k: 'x.........x.....', s: '....x..x.x..x...', h: 'x.x.', b: 'x.......x.......' }],
+  'trap 140': [140, { k: 'x.....x...x.....', s: '........x.......', h: 'x.', b: 'x.....x...x.....' }, {}, 'half-time trap is ambiguous: use the ½ beat pad'],
+  'rock 118': [118, { k: 'x.....x.x.......', s: '....x.......x...', h: 'x.', b: 'x.x.x.x.' }],
+  'dembow 100': [100, { k: 'x...', s: '...x..x.', h: '..x.', b: 'x.....x.' }],
+  'funk 108, swung': [108, { k: 'x..x..x...x..x..', s: '....x.......x...', h: 'x.', b: 'x..x..x...x.....' }, { swing: 0.12 }],
+  'disco 118': [118, { k: 'x...', s: '....x.......x...', h: '..x.', b: 'x.x.x.x.' }],
+  'drum and bass 174': [174, { k: 'x.........x.....', s: '....x.......x...', h: 'x.', b: 'x.....x...x.....' }],
+};
+for (const [name, args] of Object.entries(GROOVES)) test(`beat grid: ${name}`, { todo: args[3] }, () => {
+  const t = C.analyze(groove(...args)), r = [1, 2, 0.5].map((k) => t.bpm * k / args[0]).find((q) => Math.abs(q - 1) < 0.002);
+  assert.ok(r, `found ${t.bpm.toFixed(2)}`);
+  const P = 60 / args[0], err = phaseErr(C.beatNear(t, 40).time - 0.2, t.bpm > args[0] * 1.5 ? P / 2 : P);
+  assert.ok(err < 0.025, `beat off by ${(err * 1000).toFixed(0)} ms`);
+});
+
+test('grid edits', () => {
+  const t = structuredClone(info[1]), bar = 240 / 124;
+  C.scaleGrid(t, 0.5); assert.ok(Math.abs(t.bpm - 62) < 0.05);
+  C.scaleGrid(t, 2); assert.ok(Math.abs(t.bpm - 124) < 0.05);
+  C.setDown(t, 10 * bar + bar / 4); assert.ok(phaseErr(C.downbeatAfter(t, 30) - bar / 4, bar) < 0.01);
+  C.shiftGrid(t, 0.01); assert.ok(phaseErr(C.downbeatAfter(t, 30) - bar / 4 - 0.01, bar) < 0.01);
+  C.setTempo(t, 124.8, 0); assert.ok(Math.abs(t.bpm - 124) < 0.05);
+});

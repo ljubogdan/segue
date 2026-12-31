@@ -39,28 +39,15 @@ function DJCore() {
       const s = (at(l) + at(2 * l) + at(4 * l)) * w;
       if (s > best) { best = s; coarse = q; }
     }
-    const power = (hz) => {
-      const st = 2 * Math.PI * hz / fps, cs = Math.cos(st), sn = Math.sin(st);
-      let re = 0, im = 0, u = 1, v = 0;
-      for (let i = 0; i < n; i++) { re += c[i] * u; im += c[i] * v; const t = u * cs - v * sn; v = u * sn + v * cs; u = t; }
-      return re * re + im * im;
-    };
-    let top = -1;
-    for (let q = coarse - 1.5; q <= coarse + 1.5; q += 0.01) { const s = power(q / 60) + power(q / 30); if (s > top) { top = s; out.bpm = q; } }
+    out.bpm = refine(out, coarse, 1.5);
 
-    const g = fold(out, 0, out.duration);
+    // The beat sits where kicks and snares land. Basslines and hats don't get a say.
+    const rise = (v) => { const r = new Float32Array(n); for (let i = 2; i < n; i++) r[i] = Math.max(0, v[i] - v[i - 2]); return r; };
+    const top = (v) => Float32Array.from(v).sort()[Math.floor(n * 0.985)] || 1e-9;
+    const lo = rise(low), hi = rise(high), kick = top(lo), snare = Math.max(top(hi), kick * 0.5);
+    const hits = lo.map((v, i) => Math.min(1, v / kick) + 1.3 * Math.min(1, hi[i] / snare));
+    const rough = fold({ ...out, onset: hits }, 0, out.duration).phase, g = fold(out, 0, out.duration, rough, 0.1);
     out.anchor = g.phase; out.confidence = g.contrast;
-
-    // Downbeat: arrangement changes usually land on the first beat of a bar.
-    const P = 60 / out.bpm, beats = Math.floor((out.duration - out.anchor) / P);
-    const e = (v, i) => { let s = 0; const from = Math.round((out.anchor + i * P) * fps), to = Math.min(n, from + Math.round(P * fps)); for (let j = Math.max(0, from); j < to; j++) s += v[j]; return s / (P * fps) / loud; };
-    const L = [], F = [], score = [0, 0, 0, 0];
-    for (let i = 0; i < beats; i++) { L.push(e(low, i)); F.push(e(full, i)); }
-    for (let i = 4; i + 4 <= beats; i++) for (const v of [L, F]) {
-      let d = 0; for (let j = 0; j < 4; j++) d += v[i + j] - v[i - 4 + j];
-      score[i % 4] += d * d;
-    }
-    out.down = score.indexOf(Math.max(...score));
 
     const isLoud = (i) => full[i] > loud * 0.25;
     let s = 0, t = n - 1; while (s < n && !isLoud(s)) s++; while (t > s && !isLoud(t)) t--;
@@ -68,7 +55,54 @@ function DJCore() {
     out.drop = out.start; out.outro = out.end;
     out.energy = mean * fps * (0.5 + 0.5 * out.bpm / 125);
     out.key = findKey(x, sr);
-    if (steady(out)) structure(out, L, F, beats);
+    pack(out);
+    layout(out);
+    return out;
+  }
+
+  // Compact copies for drawing and storage. 255 is four times the loud level.
+  function pack(t) {
+    for (const k of ['low', 'full', 'high']) t[k] = Uint8Array.from(t[k], (v) => Math.min(255, Math.round(v / t.loud * 63.75)));
+    let max = 1e-9; for (const v of t.onset) if (v > max) max = v;
+    t.onset = Uint16Array.from(t.onset, (v) => Math.round(v / max * 65535));
+  }
+
+  // Bars, phrases, drop and outro on the current beat grid. Pass keepDown to trust the downbeat already set.
+  function layout(t, keepDown = false) {
+    t.phrase = 0; t.drop = t.start; t.outro = t.end;
+    if (!steady(t)) return t;
+    const P = 60 / t.bpm, n = t.full.length, beats = Math.floor((t.duration - t.anchor) / P);
+    const e = (v, i) => { let s = 0; const from = Math.round((t.anchor + i * P) * t.fps), to = Math.min(n, from + Math.round(P * t.fps)); for (let j = Math.max(0, from); j < to; j++) s += v[j]; return s / (P * t.fps) / 63.75; };
+    const L = [], F = [], score = [0, 0, 0, 0];
+    for (let i = 0; i < beats; i++) { L.push(e(t.low, i)); F.push(e(t.full, i)); }
+    if (!keepDown) {
+      // Downbeat: arrangement changes usually land on the first beat of a bar.
+      for (let i = 4; i + 4 <= beats; i++) for (const v of [L, F]) {
+        let d = 0; for (let j = 0; j < 4; j++) d += v[i + j] - v[i - 4 + j];
+        score[i % 4] += d * d;
+      }
+      t.down = score.indexOf(Math.max(...score));
+    }
+    structure(t, L, F, beats);
+    return t;
+  }
+
+  // Beat grid corrections made by hand. They switch off the local drift correction.
+  function scaleGrid(t, k) { const at = t.anchor + t.down * 60 / t.bpm; t.bpm *= k; return setDown(t, at); }
+  function shiftGrid(t, sec) { return setDown(t, t.anchor + t.down * 60 / t.bpm + sec); }
+  function setDown(t, pos) {
+    const P = 60 / t.bpm, i = Math.floor(pos / P);
+    t.anchor = pos - i * P; t.down = i % 4; t.manual = true;
+    return layout(t, true);
+  }
+  function setTempo(t, bpm, pos) { t.bpm = refine(t, bpm, bpm * 0.015); t.confidence = Math.max(t.confidence, 3); return setDown(t, pos); }
+  function refine(t, bpm, span) {
+    let best = -1, out = bpm, mean = 0; const n = t.onset.length; for (const v of t.onset) mean += v / n;
+    const power = (hz) => { const st = 2 * Math.PI * hz / t.fps, cs = Math.cos(st), sn = Math.sin(st); let re = 0, im = 0, u = 1, v = 0; for (let i = 0; i < n; i++) { const o = t.onset[i] - mean; re += o * u; im += o * v; const w = u * cs - v * sn; v = u * sn + v * cs; u = w; } return re * re + im * im; };
+    // Low harmonics find the peak, high ones pin it down.
+    const search = (from, to, by, harmonics) => { best = -1; for (let q = from; q <= to; q += by) { let s = 0; for (const h of harmonics) s += power(q / 60 * h); if (s > best) { best = s; out = q; } } };
+    search(bpm - span, bpm + span, 0.05, [1, 2, 4]);
+    search(out - 0.5, out + 0.5, 0.01, [1, 2, 3, 4, 6, 8]);
     return out;
   }
 
@@ -126,14 +160,16 @@ function DJCore() {
   }
 
   // Fold the onsets onto a single beat and find where the hit is.
-  function fold(t, from, to) {
+  // With a hint, only look that close to it (as a fraction of a beat).
+  function fold(t, from, to, hint, reach) {
     const P = 60 / t.bpm, B = 64, bins = new Float32Array(B), cnt = new Float32Array(B);
     for (let i = Math.max(0, Math.floor(from * t.fps)); i < Math.min(t.onset.length, to * t.fps); i++) {
       const b = Math.floor((((i + 0.5) / t.fps / P) % 1) * B); bins[b] += t.onset[i]; cnt[b]++;
     }
     const v = bins.map((x, i) => x / (cnt[i] || 1));
     const sm = v.map((_, i) => (v[(i + B - 1) % B] + 2 * v[i] + v[(i + 1) % B]) / 4);
-    let m = 0, sum = 0; for (let i = 0; i < B; i++) { sum += sm[i]; if (sm[i] > sm[m]) m = i; }
+    const near = (i) => { if (hint === undefined) return true; const d = Math.abs((i + 0.5) / B - hint / P); return Math.min(d, 1 - d) <= reach; };
+    let m = -1, sum = 0; for (let i = 0; i < B; i++) { sum += sm[i]; if (near(i) && (m < 0 || sm[i] > sm[m])) m = i; }
     const l = sm[(m + B - 1) % B], r = sm[(m + 1) % B], den = l - 2 * sm[m] + r;
     const off = den ? 0.5 * (l - r) / den : 0;
     return { phase: (((m + 0.5 + off) / B + 1) % 1) * P, contrast: sum ? sm[m] / (sum / B) : 0 };
@@ -143,7 +179,7 @@ function DJCore() {
 
   // Nearest beat, corrected locally for tracks that drift a little.
   function beatNear(t, pos) {
-    const P = 60 / t.bpm, f = fold(t, pos - 8, pos + 8), ph = f.contrast > 2 ? f.phase : t.anchor;
+    const P = 60 / t.bpm, f = t.manual ? null : fold(t, pos - 8, pos + 8, t.anchor, 0.2), ph = f?.contrast > 2 ? f.phase : t.anchor;
     const time = ph + Math.round((pos - ph) / P) * P;
     const i = Math.round((time - t.anchor) / P) - t.down;
     return { time, inBar: ((i % 4) + 4) % 4 };
@@ -172,12 +208,12 @@ function DJCore() {
   //  blend  - long mix with a bass swap, when the keys work together
   //  filter - shorter, the old track leaves through a filter, when the keys clash
   //  echo   - the old track echoes out and the new one lands on its drop, when tempos can't match
-  function planMix({ a, aPos, aRate, b, now, from = aPos, beats = 32, phrase = false, style }) {
+  function planMix({ a, aPos, aRate, b, now, from = aPos, beats = 32, phrase = false, style, lock = false }) {
     const min = Math.max(from, aPos + 0.25 * aRate), left = (p) => (a.duration - p) / aRate;
     const beat = steady(a) ? 60 / (a.bpm * aRate) : 0.5;
     const rate = steady(a) && steady(b) ? matchRate(a.bpm * aRate, b) : 0;
     const synced = rate > 0 && Math.abs(rate - 1) <= 0.08;
-    const kind = !synced ? 'echo' : style ?? (keyClash(a.key, aRate, b.key, rate) <= 1.5 ? 'blend' : 'filter');
+    const kind = !synced ? 'echo' : style ?? (keyClash(a.key, lock ? 1 : aRate, b.key, lock ? 1 : rate) <= 1.5 ? 'blend' : 'filter');
     const count = kind === 'blend' ? beats : kind === 'filter' ? Math.min(16, beats) : 4;
     let p = min;
     if (steady(a)) {
@@ -194,7 +230,7 @@ function DJCore() {
   }
 
   // Next track by tempo, key and wanted energy, skipping recent ones.
-  function pickNext(tracks, current, rate, recent, want = 5) {
+  function pickNext(tracks, current, rate, recent, want = 5, lock = false) {
     const pool = tracks.filter((t) => t.info && t !== current);
     const fresh = pool.filter((t) => !recent.includes(t));
     const list = fresh.length ? fresh : [...pool].sort((x, y) => recent.lastIndexOf(x) - recent.lastIndexOf(y)).slice(0, 1);
@@ -203,7 +239,7 @@ function DJCore() {
       if (!current?.info) return e;
       const ok = steady(t.info) && steady(current.info), r = ok ? matchRate(current.info.bpm * rate, t.info) : 1;
       const off = ok ? Math.abs(r - 1) : 0.15;
-      return e + off * 20 + (off > 0.08 ? 1.5 : 0) + Math.min(3, keyClash(current.info.key, rate, t.info.key, r)) * 0.35;
+      return e + off * 20 + (off > 0.08 ? 1.5 : 0) + Math.min(3, keyClash(current.info.key, lock ? 1 : rate, t.info.key, lock ? 1 : r)) * 0.35;
     };
     return list.sort((x, y) => cost(x) - cost(y))[0] ?? null;
   }
@@ -241,6 +277,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, analyze, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, analyze, layout, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

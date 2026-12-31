@@ -18,7 +18,7 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 
 ## What Automix does
 
-- **Track selection** by tempo, key and energy, without repeating recent tracks. Queued tracks always go first.
+- **Track selection** by tempo, key and energy, without repeating recent tracks. Queued tracks always go first. The *Journey* setting builds up, peaks and breathes over a run of tracks; *Chill*, *Groove* and *Peak* hold one level.
 - **Beat matching** by tempo, beat, bar and 32-beat phrase.
 - **Drops on time**: when a track has a clear drop, it lands as the old track leaves.
 - **Three transitions**, chosen to suit the pair:
@@ -28,7 +28,16 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 
 ## What you can do by hand
 
-Three-band EQ, filter, volume and tempo per deck, beat sync, four hot cues, 4/8/16-beat loops, beat jump, nudge and a crossfader.
+- **Mixer**: three-band EQ, filter, volume and crossfader.
+- **Decks**: tempo with key lock, beat sync, loops, beat jump and nudge.
+- **Pads**, in three modes:
+  - *Cues*: eight hot cues that land on the beat.
+  - *FX*: hold for echo, reverb, flanger, gate or loop rolls. After a roll the track carries on where it would have been.
+  - *Grid*: fix a wrong beat grid by halving, doubling, tapping or shifting it.
+- **Headphones**: listen to a deck before you bring it in, through a second audio output or a split cable.
+- **Record** the mix to a file, and save the tracklist from History.
+
+Your library, analysis, hot cues and grid fixes are kept between sessions. After a restart, Chrome may ask for access to your music again: click **Reconnect music**.
 
 | Key | Action |
 | --- | --- |
@@ -36,20 +45,23 @@ Three-band EQ, filter, volume and tempo per deck, beat sync, four hot cues, 4/8/
 | `W` / `O` | Play or pause deck A / B |
 | `E` / `P` | Sync deck A / B |
 | `M` | Mix into the next track now |
+| `1`–`4` / `7`–`0` | First four pads on deck A / B |
 | `Enter` | Load the selected track |
+| `Delete` | Remove the selected track from the library |
 
 Shift-click a hot cue to clear it. Double-click a knob or fader to reset it.
 
 ## Limits
 
 - Segue plays local, DRM-free files your browser can decode: usually MP3, FLAC, M4A, OGG, Opus and WAV. It does not work with streaming services. Spotify, for one, [doesn't allow apps to mix its tracks](https://developer.spotify.com/policy).
-- Changing tempo changes pitch, like on a turntable. Automix stays within 8%.
+- Automix changes tempo by up to 8%. Beyond that it echoes out instead.
+- Beat detection can land on the wrong beat, most often in half-time trap. The Grid pads fix that.
 - Beat detection assumes a steady tempo. Live recordings and tracks that change tempo may be mixed without beat matching.
-- The library, queue and hot cues are cleared when you close the page.
+- Recordings are WebM files with Opus audio.
 
 ## Development
 
-Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `app.js` the decks, Automix and interface. Tests need Node 20 or later:
+Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
 
 ```bash
 npm test

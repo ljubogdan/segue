@@ -1,0 +1,63 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+// Just enough of the AudioWorklet scope to run the player in Node.
+const SR = 44100;
+global.sampleRate = SR; global.currentFrame = 0;
+global.AudioWorkletProcessor = class { constructor() { this.port = { postMessage: (m) => (this.sent ??= []).push(m) }; } };
+const Player = require('../player.js')();
+
+function run(ch, seconds, play, events = []) {
+  global.currentFrame = 0;
+  const p = new Player(), send = (data) => p.port.onmessage({ data });
+  send({ load: ch }); send({ play: { id: 1, start: 0, pos: 0, rate: 1, loop: null, lock: true, ...play } });
+  const n = Math.ceil(seconds * SR / 128), out = new Float32Array(n * 128);
+  for (let b = 0; b < n; b++) {
+    for (const e of events) if (!e.done && currentFrame >= e.when) { e.done = true; send(e.msg); }
+    const o = [new Float32Array(128), new Float32Array(128)];
+    p.process(null, [o]); out.set(o[0], b * 128); global.currentFrame += 128;
+  }
+  return { out, p, v: p.now };
+}
+const tone = (hz, s, amp = 0.5) => { const x = Float32Array.from({ length: s * SR }, (_, i) => amp * Math.sin(2 * Math.PI * hz * i / SR)); return [x, x]; };
+const freq = (x, a, b) => { let first = 0, last = 0, c = 0; for (let i = a * SR; i < b * SR; i++) if (x[i - 1] < 0 && x[i] >= 0) { const z = i - x[i] / (x[i] - x[i - 1]); if (!c) first = z; last = z; c++; } return (c - 1) * SR / (last - first); };
+const step = (x) => { let m = 0; for (let i = 300; i < x.length; i++) m = Math.max(m, Math.abs(x[i] - x[i - 1])); return m; };
+
+test('key lock keeps pitch while tempo changes', () => {
+  for (const rate of [0.93, 1.04, 1.08]) for (const hz of [55, 220, 880]) {
+    const { out, v } = run(tone(hz, 8), 5, { rate });
+    assert.ok(Math.abs(freq(out, 1, 4) / hz - 1) < 0.006, `${hz} Hz at ${rate}: ${freq(out, 1, 4)}`);
+    assert.ok(Math.abs(v.pos - out.length * rate) < 1);
+    assert.ok(Math.abs(v.head - v.pos) < 0.012 * SR, `head off by ${(v.head - v.pos) / SR}`);
+  }
+});
+test('without key lock pitch follows tempo', () => assert.ok(Math.abs(freq(run(tone(440, 8), 4, { rate: 1.05, lock: false }).out, 1, 3) - 462) < 0.5));
+test('key lock does not add clicks', () => {
+  const clean = step(tone(110, 6)[0]);
+  assert.ok(step(run(tone(110, 6), 4, { rate: 1.06 }).out) < clean * 2.5);
+});
+test('original tempo is bit-exact', () => {
+  const x = tone(330, 2), { out } = run(x, 1, {});
+  for (let i = 100; i < 40000; i += 97) assert.equal(out[i], x[0][i]);
+});
+test('late commands are caught up', () => {
+  const late = { when: SR, msg: { rate: { at: SR / 2, rate: 1.05 } } };
+  const { v } = run(tone(100, 8), 2, {}, [late]);
+  assert.ok(Math.abs(v.pos - (SR / 2 + (currentFrame - SR / 2) * 1.05)) < 0.01);
+});
+test('loops repeat, stops are on time, the end is reported', () => {
+  const ramp = Float32Array.from({ length: SR * 3 }, (_, i) => i / (SR * 3));
+  const { out } = run([ramp, ramp], 2, { loop: { from: SR / 2, to: SR } });
+  assert.ok(Math.abs(out[SR * 1.25] - ramp[SR * 0.75]) < 1e-3 && Math.abs(out[SR * 1.75] - ramp[SR * 0.75]) < 1e-3);
+  const s = run([ramp, ramp], 2, {}, [{ when: 0, msg: { stop: SR } }]);
+  assert.ok(s.out[SR - 1] > 0.3 && s.out[SR + 400] === 0);
+  assert.deepEqual(s.p.sent, [{ ended: 1 }]);
+});
+test('drum hits stay on time with key lock', () => {
+  const beat = SR / 2, x = new Float32Array(SR * 12);
+  for (let b = 0; b < 24; b++) for (let i = 0; i < 6000; i++) x[b * beat + i] = Math.sin(2 * Math.PI * 55 * i / SR) * Math.exp(-i / 1500) * 0.8;
+  const { out } = run([x, x], 10, { rate: 1.05 });
+  let worst = 0;
+  for (let b = 2; b < 20; b++) { const want = b * beat / 1.05; let i = Math.round(want - 0.03 * SR); while (Math.abs(out[i]) < 0.1 && i < want + 3000) i++; worst = Math.max(worst, Math.abs(i - want) / SR); }
+  assert.ok(worst < 0.012, `${(worst * 1000).toFixed(1)} ms`);
+});
