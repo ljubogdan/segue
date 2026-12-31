@@ -764,13 +764,13 @@ function driveMix() {
     if (q >= 1 && m.from.playing) m.from.pause();
     slide(0.5 * s(p)); return;
   }
-  const swap = s((p - 0.48) / 0.04); // never two basslines at once
+  const swap = s((p - (m.kind === 'double' ? 0.48 : 0.44)) / (m.kind === 'double' ? 0.04 : 0.12)); // the bass changes hands over about four beats
   put(m.from, 'low', -swap); put(m.to, 'low', swap - 1);
-  if (m.kind === 'double') { put(m.from, 'mid', -0.35 * swap); put(m.to, 'mid', -0.4 * (1 - swap)); slide(p < 0.5 ? 0.5 * s(p / 0.2) : 0.5 + 0.5 * s((p - 0.78) / 0.22)); put(m.from, 'filter', 0.6 * s((p - 0.75) / 0.25)); }
+  if (m.kind === 'double') { put(m.from, 'mid', -0.35 * swap); put(m.to, 'mid', -0.4 * (1 - swap)); slide(p < 0.5 ? 0.5 * s(p / 0.2) : 0.5 + 0.5 * s((p - 0.68) / 0.32)); put(m.from, 'filter', 0.6 * s((p - 0.75) / 0.25)); }
   else if (m.kind === 'blend') {
-    slide(0.5 * s(p / 0.2) + 0.5 * s((p - 0.8) / 0.2)); // the faders only open the door and close it
+    slide(0.5 * s(p / 0.22) + 0.5 * s((p - 0.64) / 0.36)); // the faders only open the door and close it
     put(m.from, 'high', -0.4 * s((p - 0.5) / 0.3)); put(m.from, 'filter', 0.5 * s((p - 0.6) / 0.4));
-  } else { slide(0.5 * s(p / 0.2) + 0.5 * s((p - 0.8) / 0.2)); put(m.from, 'mid', -0.7 * s(p / 0.5)); put(m.from, 'filter', 0.85 * s(p)); }
+  } else { slide(0.5 * s(p / 0.22) + 0.5 * s((p - 0.64) / 0.36)); put(m.from, 'mid', -0.7 * s(p / 0.5)); put(m.from, 'filter', 0.85 * s(p)); }
 }
 // Live drummers wander. Keep the new track on their beat with tiny speed changes, like a hand on the platter.
 function follow(m, now) {

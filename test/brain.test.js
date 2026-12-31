@@ -85,7 +85,7 @@ test('the book: every recipe is complete, distinct and tidy at both ends', () =>
 test('no transition is just one track fading down and the other up', () => {
   const s = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
   for (const [name, r] of Object.entries(M)) if (r.type === 'fade' && !r.words) {
-    for (let u = 0.25; u <= 0.7; u += 0.05) assert.ok(Math.abs(r.do(u, s).x - 0.5) < 0.01, `${name}: a fader is moving in the middle, at ${u.toFixed(2)}`);
+    for (let u = 0.25; u <= 0.6; u += 0.05) assert.ok(Math.abs(r.do(u, s).x - 0.5) < 0.01, `${name}: a fader is moving in the middle, at ${u.toFixed(2)}`);
     if (r.gate === 'chop') continue;
     const mid = r.do(0.5, s), knobs = (u) => { const h = r.do(u, s); return [h.swap, h.send, h.wash, h.jet, h.crush, h.wob, ...['low', 'mid', 'high', 'filter'].flatMap((k) => [h.from?.[k], h.to?.[k]])].map((v) => v ?? 0); };
     const moved = knobs(0.12).filter((v, i) => Math.abs(v - knobs(0.88)[i]) > 0.15).length; assert.ok(moved + (r.gate || r.drums ? 1 : 0) >= 3 || r.beats === 64, `${name}: too little happens besides the faders (${moved})`);

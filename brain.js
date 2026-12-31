@@ -45,14 +45,14 @@ function SegueBrain(C, M) {
     if (both) for (const k in M) {
       const r = M[k]; if ((tidy && !r.soft) || (r.wild && !rough) || (r.type === 'fade' && !synced) || (r.words && (tidy || !lock)) || (r.key && clash > 1.5)) continue;
       const off = Math.max(0, r.energy[0] - level, level - r.energy[1]);
-      options[k] = r.w + (off ? -0.35 * off : 0.25) + (r.type === 'cut' ? (synced ? -0.05 : 0.3) : 0) + (rough && (r.type === 'cut' || !r.soft) ? 0.35 : 0);
+      options[k] = r.w + (off ? -0.35 * off : 0.25) + (r.type === 'cut' ? (synced ? -0.2 : 0.3) : 0) + (rough && (r.type === 'cut' || !r.soft) ? 0.35 : 0);
     }
     // Whatever was used lately has to wait: the classics a little, the rest a long time.
     for (const k in options) options[k] -= (M[k] && !M[k].words ? [3, 2.5, 2.1, 1.8, 1.5, 1.3, 1.1, 0.95, 0.8, 0.7, 0.6, 0.5] : [2, 1.4, 1, 0.7, 0.45, 0.25]).reduce((s, v, i) => s + (recent.at(-1 - i) === k ? v : 0), 0);
     Object.keys(options).forEach((k, i) => { options[k] += 0.7 * ((chance[1] * 7.13 + chance[2] * 3.71 + i * 0.618) % 1); });
     let kind = Object.entries(options).sort((x, y) => y[1] - x[1])[0][0];
     if (wish && (['echo', 'wash'].includes(wish) || options[wish] !== undefined || (both && (synced ? wish !== 'bridge' : ['loop', 'bridge', ...CUTS].includes(wish)) && wish !== 'double' && (OLD.includes(wish) || M[wish])))) kind = wish;
-    const count = beats ?? (energy >= 8 ? 16 : (tidy ? levelA < 7 && levelB < 7 : levelA < 4 && levelB < 4) ? 64 : 32);
+    const count = beats ?? (energy >= 8 ? 32 : (tidy ? levelA < 7 && levelB < 7 : levelA < 4 && levelB < 4) ? 64 : 32);
     // If the old track goes nearly silent where we would leave, go 16 beats sooner, while it still carries.
     const step = 16 * beatOf(a); if (out.exact && a.full && C.steady(a) && kind !== 'double' && out.at - step > entered + 30 && C.loudAt(a, out.at, step * 0.75) < 0.4 && C.loudAt(a, out.at - step, step * 0.75) > 0.55) out.at -= step;
     // Who plays along. A little goes a long way, so a clean blend often stays clean.
