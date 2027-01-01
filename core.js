@@ -360,6 +360,8 @@ function DJCore() {
     return time;
   }
 
+  // How far a track's speed may be bent to match another: 8%, or next to nothing when songs keep their own tempo.
+  const reach = (b) => (b.own ? 0.004 : 0.08);
   // Playback rate that puts track b on this tempo, allowing half and double time.
   function matchRate(bpm, b) {
     const r = bpm / b.bpm;
@@ -375,6 +377,7 @@ function DJCore() {
 
   // The track as seen from where it should come in: 'start', 'beat' or 'best'.
   function entry(t, mode) {
+    if (t.marks?.in != null) return { ...t, start: t.in ?? t.start, drop: t.marks.in, fixed: true, marked: true }; // the listener's own flag beats everything
     if (mode === 'start') return { ...t, drop: t.start, fixed: true }; // exactly there, as asked
     const start = t.in ?? t.start;
     return { ...t, start, drop: mode === 'best' ? t.best ?? start : start };
@@ -388,7 +391,7 @@ function DJCore() {
     const min = Math.max(from, aPos + 0.25 * aRate), over = a.out > min ? a.out + 0.1 : a.duration, left = (p) => (over - p) / aRate;
     const beat = steady(a) ? 60 / (a.bpm * aRate) : 0.5;
     const rate = mates(a, b) ? matchRate(a.bpm * aRate, b) : 0;
-    const synced = rate > 0 && Math.abs(rate - 1) <= 0.08;
+    const synced = rate > 0 && Math.abs(rate - 1) <= reach(b);
     const kind = !synced ? 'echo' : style ?? (keyClash(a.key, lock ? 1 : aRate, b.key, lock ? 1 : rate) <= 1.5 ? 'blend' : 'filter');
     const count = kind === 'blend' ? beats : kind === 'filter' ? Math.min(16, beats) : 4;
     let p = min;
@@ -502,6 +505,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, LISTEN, windows, analyze, adopt, clear, settle, layout, entry, loudAt, levelAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, strangers, steady, mates, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, LISTEN, windows, analyze, adopt, clear, settle, layout, entry, loudAt, levelAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, strangers, steady, mates, reach, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

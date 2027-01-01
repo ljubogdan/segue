@@ -184,7 +184,7 @@ class Deck {
     this.ui.loops.forEach((b) => { b.onclick = () => this.setLoop(this.loop?.beats === +b.dataset.b ? 0 : +b.dataset.b); });
     all('[data-j]').forEach((b) => { b.onclick = () => this.hands() && this.seek(this.at() + b.dataset.j * (this.bpm ? 60 / this.track.info.bpm : 0.5)); });
     all('[data-n]').forEach((b) => { b.onclick = () => this.hands() && this.seek(this.at() + +b.dataset.n); });
-    this.ui.over.onclick = (e) => { if (this.buffer && this.hands()) this.seek(e.offsetX / this.ui.over.clientWidth * this.buffer.duration); };
+    this.flags();
     el.ondragover = (e) => { if (dragged) { e.preventDefault(); el.classList.add('over'); } };
     el.ondragleave = () => el.classList.remove('over');
     el.ondrop = (e) => { el.classList.remove('over'); if (dragged) { e.preventDefault(); e.stopPropagation(); loadTo(this, dragged); dragged = null; } };
@@ -195,6 +195,21 @@ class Deck {
 
   hands() { if (mix) say('Wait for the transition to finish.', true); return !mix; }
   toggle() { if (!this.buffer) return; ctx.resume(); if (this.playing) { manual(); this.pause(); } else this.play(); }
+  // Mix in and Mix out: two flags on the overview. Dragging one sets it, a double-click gives it back to the DJ.
+  flag(k) { const t = this.track, i = t?.info; if (!i) return null; return t.marks?.[k] ?? (k === 'in' ? C.entry(i, enter()).drop : this.playing && auto && plan?.a === i && Number.isFinite(plan.leave) ? plan.leave : i.outro); }
+  mark(k, sec) {
+    const t = this.track, i = t.info; if (sec !== null) sec = clamp(C.steady(i) ? C.downbeatAfter(i, sec - 120 / i.bpm) : sec, 0, i.duration - 1);
+    t.marks = { ...t.marks, [k]: sec }; if (t.marks.in == null && t.marks.out == null) t.marks = undefined; i.marks = t.marks; persist(t); if (k === 'in' && !this.playing) this.cue = this.pos = this.entered = C.entry(i, enter()).drop;
+  }
+  flags() {
+    const el = this.ui.over; let held = null, moved = false; el.style.touchAction = 'none';
+    const sec = (e) => clamp(e.offsetX / el.clientWidth, 0, 1) * this.track.info.duration, near = (e) => (this.track?.info && e.offsetY < 18 ? ['in', 'out'].map((k) => [k, Math.abs(this.flag(k) / this.track.info.duration * el.clientWidth - e.offsetX)]).filter(([, d]) => d < 10).sort((a, b) => a[1] - b[1])[0]?.[0] : null) ?? null;
+    el.onpointerdown = (e) => { held = near(e); moved = false; if (held) el.setPointerCapture(e.pointerId); };
+    el.onpointermove = (e) => { const k = held ?? near(e); el.style.cursor = k ? 'ew-resize' : ''; el.title = k ? (k === 'in' ? 'Mix in: the song takes over here. Drag to move, double-click to let the DJ decide.' : 'Mix out: the transition starts here. Drag to move, double-click to let the DJ decide.') : ''; if (held) { moved = true; this.holding = { k: held, at: sec(e) }; } };
+    el.onpointerup = el.onpointercancel = (e) => { if (held && moved && e.type === 'pointerup') this.mark(held, sec(e)); this.holding = null; const was = held; held = null; this.skip = was !== null; };
+    el.onclick = (e) => { if (this.skip) return; if (this.buffer && this.hands()) this.seek(e.offsetX / el.clientWidth * this.buffer.duration); };
+    el.ondblclick = (e) => { const k = near(e); if (k && this.track.marks?.[k] != null) this.mark(k, null); };
+  }
   cueKey() { if (!this.buffer) return; if (this.playing) { manual(); this.pause(); this.seek(this.cue); } else this.cue = this.pos; }
   syncKey() { if (this.buffer) { manual(); this.sync(other(this)); } }
   // Jumps keep the current place within the beat, so they never break the groove.
@@ -446,7 +461,7 @@ async function decode(track, rate, buf) {
 function persist(t, waves) {
   if (t.demo !== undefined || !tracks.includes(t)) return Promise.resolve(false);
   const info = { ...t.info }; for (const k of HEAVY) delete info[k];
-  const row = { id: t.id, title: t.title, artist: t.artist, album: t.album, genre: t.genre, art: t.art, cues: t.cues, root: t.root, info, version: VERSION };
+  const row = { id: t.id, title: t.title, artist: t.artist, album: t.album, genre: t.genre, art: t.art, cues: t.cues, root: t.root, marks: t.marks, info, version: VERSION };
   const put = Store.put('tracks', { ...row, handle: t.handle }).then((ok) => ok || Store.put('tracks', row));
   if (!waves) return put;
   return Promise.all([put, Store.put('waves', Object.fromEntries(HEAVY.map((k) => [k, t.info[k]])), t.id)]).then((r) => { t.stored = r.every(Boolean); return t.stored; });
@@ -496,7 +511,7 @@ async function scan() {
         const b = await decode(t, C.RATE, buf), x = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c).slice());
         const info = await work({ x }, x.map((c) => c.buffer));
         if (t.grid) { info.bpm = t.grid.bpm; info.confidence = Math.max(info.confidence, 3); C.setDown(info, t.grid.at); t.grid = undefined; }
-        t.info = info; rank();
+        t.info = info; info.marks = t.marks; rank();
         if (tracks.includes(t)) { await persist(t, true); release(t); }
       } catch (e) { t.bad = e.message === 'protected' ? 'Protected' : true; }
       t.scanning = false; done++; renderList();
@@ -549,7 +564,7 @@ async function hearBeat(t, ear) {
   const y = await decode(t, C.RATE), again = () => { const x = Array.from({ length: y.numberOfChannels }, (_, c) => y.getChannelData(c).slice()); return work({ x, heard }, x.map((c) => c.buffer)); };
   let fresh = await again(); if (!C.clear(fresh) && second) { heard.push(await hear(second)); fresh = await again(); }
   if (!calm(t, info) || info.manual) return;
-  fresh.heard = 'yes'; t.info = fresh; rank(); await persist(t, true); release(t); renderList();
+  fresh.heard = 'yes'; fresh.marks = t.marks; t.info = fresh; rank(); await persist(t, true); release(t); renderList();
 }
 async function hearVoice(t, ear) {
   const info = t.info, SR = 44100, N = 4096, H = 1024, piece = 1024; // frames in one go, 24 seconds
@@ -603,6 +618,7 @@ async function restore() {
   for (const { version, ...t } of await Store.all('tracks')) {
     if (tracks.some((x) => x.id === t.id)) continue;
     const ok = version === VERSION && sound(t.info), name = nameOf(String(t.id).split('|')[0]);
+    const flags = Object.fromEntries(['in', 'out'].filter((k) => Number.isFinite(t.marks?.[k])).map((k) => [k, t.marks[k]])); t.marks = Object.keys(flags).length ? flags : undefined; if (t.info) t.info.marks = t.marks;
     addTrack({ ...t, title: t.title || name.title, artist: t.artist || '', cues: PADS.map((_, i) => (Number.isFinite(t.cues?.[i]) ? t.cues[i] : null)), art: t.art instanceof Blob ? t.art : undefined, info: ok ? t.info : null, stored: ok, grid: !ok && t.info?.manual && t.info.bpm > 0 ? { bpm: t.info.bpm, at: t.info.anchor + t.info.down * 60 / t.info.bpm } : undefined }); // a beat grid fixed by hand outlives a new analysis
   }
   // What played last time goes to the back of the line.
@@ -702,6 +718,12 @@ async function loadTo(d, t) {
 const maxPlay = () => ($('maxplay').value === 'auto' ? null : +$('maxplay').value || Infinity);
 const beats = () => +$('beats').value || null;
 const enter = () => $('enter').value;
+// Which moves the listener lets the DJ use. Blends, a plain filter, echo and wash are always there.
+const USES = { drops: (k, r) => k === 'double' || (r.mid && !r.star), effects: (k, r) => ['submerge', 'swell', 'tunnel', 'pump', 'flange', 'gateout', 'gatein', 'throws', 'wobble', 'crush', 'sizzle', 'chop'].includes(k), cuts: (k, r) => r.type === 'cut' || k === 'loop', live: (k, r) => !!(r.star || r.drums || r.band) || k === 'bridge', words: (k, r) => !!r.words };
+const banned = () => [...Object.keys(MOVES), 'double', 'loop', 'bridge'].filter((k) => Object.entries(USES).some(([u, has]) => !$(`use-${u}`).checked && has(k, MOVES[k] ?? {})));
+const longest = () => +$('longest').value || null;
+const coming = (i) => ({ ...C.entry(i, enter()), own: $('own').checked }); // a track as the next one in
+const choices = () => ({ ban: banned(), longest: longest() });
 // Journey builds up, peaks and breathes, over and over.
 const wanted = () => +$('energy').value || [4, 5, 6, 7, 8, 9, 8, 6][log.length % 8];
 function setAuto(on) { auto = on; $('auto').setAttribute('aria-pressed', on); }
@@ -753,8 +775,8 @@ async function draft(cur, lock) {
   const clash = (t) => 1.8 * Math.max(0, ears(a, t.info) - 0.5) + 0.6 * C.strangers(cur.track.genre, t.genre); // as the judge counts them
   const songs = C.pickNext(partners(cur.track), cur.track, cur.rate, recent, wanted(), lock, 'list', clash); if (!songs || songs.length < 2) return null;
   await Promise.all(songs.map((t) => hydrate(t).catch(() => null)));
-  const list = songs.filter((t) => t.info?.full).map((t) => ({ t, b: C.entry(t.info, enter()), level: t.level, apart: ears(a, t.info), genre: C.strangers(cur.track.genre, t.genre) }));
-  const best = Brain.choose(list, { a: tuned(cur), entered: cur.entered, aRate: cur.rate, lock, levelA: cur.track.level, energy: wanted(), style: $('style').value, band: $('band').value, maxPlay: maxPlay(), beats: beats(), recent: kinds, lately: players }, { taste: taste ?? undefined });
+  const list = songs.filter((t) => t.info?.full).map((t) => ({ t, b: coming(t.info), level: t.level, apart: ears(a, t.info), genre: C.strangers(cur.track.genre, t.genre) }));
+  const best = Brain.choose(list, { a: tuned(cur), entered: cur.entered, aRate: cur.rate, lock, levelA: cur.track.level, energy: wanted(), style: $('style').value, band: $('band').value, maxPlay: maxPlay(), beats: beats(), recent: kinds, lately: players, ...choices() }, { taste: taste ?? undefined });
   for (const t of songs) if (t !== best?.song) release(t); // waveforms are big
   return best && { ...best, from: a };
 }
@@ -766,12 +788,12 @@ const kinds = [], players = []; // what was played lately, and who sat in
 function move(d = main(), soon = false) {
   const o = d && other(d), a = d?.track?.info;
   if (!a || !d.buffer) return null;
-  const b = o.buffer && !o.playing && o.track?.info?.onset ? C.entry(o.track.info, enter()) : null;
-  const key = [d.voice && d.track.title, d.entered, b && o.track.title, a.bpm, b?.bpm, d.rate.toFixed(2), d.lock, o.lock, $('maxplay').value, $('beats').value, enter(), $('energy').value, $('style').value, $('band').value, kinds.length, wish, soon].join('|');
+  const b = o.buffer && !o.playing && o.track?.info?.onset ? coming(o.track.info) : null, choice = choices();
+  const key = [d.voice && d.track.title, d.entered, b && o.track.title, a.bpm, b?.bpm, d.rate.toFixed(2), d.lock, o.lock, $('maxplay').value, $('beats').value, enter(), $('energy').value, $('style').value, $('band').value, kinds.length, wish, soon, choice.ban, choice.longest, $('own').checked, a.marks?.out, b?.marks?.in].join('|');
   if (plan?.key === key && plan.a === a) return plan;
   const chance = plan?.a === a && plan.to === (b && o.track) ? plan.chance : [Math.random(), Math.random(), Math.random()];
   const base = { entered: d.entered, aRate: d.rate, energy: wanted(), maxPlay: maxPlay(), beats: beats(), chance };
-  const m = b ? Brain.nextMove({ ...base, a: tuned(d), b, lock: d.lock && o.lock, levelA: d.track.level, levelB: o.track.level, style: $('style').value, band: $('band').value, lately: players, recent: kinds, now: soon, wish }) : { kind: null, leave: Brain.leave(a, { ...base, level: d.track.level, wiggle: chance[0] * 2 - 1, beats: beats() ?? 32 }).at };
+  const m = b ? Brain.nextMove({ ...base, a: tuned(d), b, lock: d.lock && o.lock, levelA: d.track.level, levelB: o.track.level, style: $('style').value, band: $('band').value, lately: players, recent: kinds, now: soon, wish, ...choice }) : { kind: null, leave: Brain.leave(a, { ...base, level: d.track.level, wiggle: chance[0] * 2 - 1, beats: beats() ?? 32 }).at };
   return (plan = { ...m, key, a, to: b && o.track, chance });
 }
 const leaveAt = (d) => move(d)?.leave ?? Infinity;
@@ -796,7 +818,7 @@ async function singAlong(m, clip, rate, shift) {
   if (mix === m) m.words = band.play(Brain.chant(m, b), { gain: 1 });
 }
 function beginMix(from, to, soon) {
-  const own = to.track.info, a = tuned(from), b = C.entry(own, enter()), now = ctx.currentTime, aPos = from.at(now);
+  const own = to.track.info, a = tuned(from), b = coming(own), now = ctx.currentTime, aPos = from.at(now);
   const m = { ...move(from, soon) }; if (m.kind === 'hook' && !(hook?.track === from.track && hook.clip && from.lock)) m.kind = 'blend'; if (soon) { m.now = true; m.leave = aPos; }
   const p = Brain.planMove(m, { a, aPos, aRate: from.rate, b, now, lock: from.lock && to.lock, shiftA: from.shift });
   band.stop(); from.ease = false; from.aim = 0;
@@ -958,7 +980,14 @@ $('tracklist').onclick = () => {
   const zero = rec.at && log.some((x) => x.at >= rec.at) ? rec.at : log[0].at;
   save(new Blob([log.filter((x) => x.at >= zero || x === log[0]).map((x) => `${fmt(Math.max(0, x.at - zero) / 1000)}  ${x.t.artist ? x.t.artist + ' - ' : ''}${x.t.title}`).join('\n') + '\n'], { type: 'text/plain' }), `Segue ${stamp(zero)} tracklist.txt`);
 };
-for (const id of ['beats', 'maxplay', 'enter', 'energy', 'style', 'band']) { if (settings[id]) $(id).value = settings[id]; $(id).addEventListener('change', () => remember(id, $(id).value)); }
+// Three ways to listen. Each sets a few things at once; changing one of them by hand leaves the modes.
+const MODE = { listen: { maxplay: '0', style: 'clean', band: 'off', enter: 'start' }, party: { maxplay: 'auto', style: 'club', band: 'auto', enter: 'best' }, show: { maxplay: 'auto', style: 'wild', band: 'more', enter: 'best' } };
+const showMode = () => { for (const b of $('modes').children) b.setAttribute('aria-pressed', Object.entries(MODE[b.dataset.mode]).every(([k, v]) => $(k).value === v)); };
+for (const b of $('modes').children) b.onclick = () => { for (const [k, v] of Object.entries(MODE[b.dataset.mode])) { $(k).value = v; $(k).dispatchEvent(new Event('change')); } };
+for (const id of [...Object.keys(USES).map((u) => `use-${u}`), 'own']) { if (settings[id] !== undefined) $(id).checked = settings[id]; $(id).addEventListener('change', () => remember(id, $(id).checked)); }
+$('notthis').onclick = () => { const m = main(), o = m && other(m); if (!auto || mix || preparing || !o?.track || o.playing) return; recent.push(o.track); if (queue[0] === o.track) queue.shift(); prepare(o); };
+for (const id of ['beats', 'maxplay', 'enter', 'energy', 'style', 'band', 'longest']) { if (settings[id]) $(id).value = settings[id]; $(id).addEventListener('change', () => { remember(id, $(id).value); showMode(); }); }
+showMode();
 document.querySelector('.scroll').addEventListener('scroll', renderList, { passive: true }); addEventListener('resize', renderList);
 // Headphone settings
 $('refresh').onclick = refresh;
@@ -1043,6 +1072,9 @@ function overview(d, now) {
   g.fillStyle = '#0b0c0dc8'; g.fillRect(0, 0, X(t.in), h); g.fillRect(X(t.out), 0, w, h); // no beat here, so Automix skips it
   g.fillStyle = '#fff'; g.beginPath(); g.moveTo(X(t.best) - 4, h); g.lineTo(X(t.best) + 4, h); g.lineTo(X(t.best), h - 6); g.fill(); // best part
   g.fillStyle = '#0b0c0da0'; g.fillRect(0, 0, pos, h);
+  for (const k of ['in', 'out']) { // bright when the listener set it, pale when it's the DJ's own idea
+    const at = d.holding?.k === k ? d.holding.at : d.flag(k), x = X(at), side = k === 'in' ? 1 : -1, set = d.holding?.k === k || d.track.marks?.[k] != null; g.globalAlpha = set ? 1 : 0.45; g.fillStyle = k === 'in' ? '#5ad17a' : '#ffd84a'; g.fillRect(x - 1, 0, 2, set ? h : 14); g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 12 * side, 4.5); g.lineTo(x, 9); g.fill(); g.globalAlpha = 1;
+  }
   if (d.loop) { g.fillStyle = '#ffffff50'; g.fillRect(X(d.loop.from), 0, X(d.loop.to - d.loop.from), h); }
   d.track.cues.forEach((c, i) => { if (c != null) { g.fillStyle = PADS[i]; g.fillRect(X(c) - 1, 0, 3, 8); } });
   if (auto && !mix && d.playing && plan?.a === t && Number.isFinite(plan.leave)) { g.fillStyle = '#5ad17a'; g.fillRect(X(plan.leave) - 1, 0, 2, h); } // where Automix plans to leave
@@ -1075,7 +1107,7 @@ function paint() {
   });
   g.fillStyle = '#383c41'; g.fillRect(0, H - 0.5, w, 1);
   g.fillStyle = '#ff4136'; g.fillRect(w / 2 - 1, 0, 2, h);
-  const m = main(); $('mixnow').disabled = !m || !!mix || !other(m).buffer || other(m).playing;
+  const m = main(); $('notthis').hidden = !(auto && m && !mix && other(m).buffer && !other(m).playing); $('mixnow').disabled = !m || !!mix || !other(m).buffer || other(m).playing;
   status(m);
   write($('rec'), rec.on ? `Stop ${fmt((Date.now() - rec.at) / 1000)}` : 'Record'); $('rec').setAttribute('aria-pressed', !!rec.on);
 }

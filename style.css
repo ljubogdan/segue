@@ -25,7 +25,8 @@ button:disabled { color:#5d6268; }
 #rec[aria-pressed=true] { background:#e5483d; color:#fff; }
 #status { flex:1; min-width:0; padding:0 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #status.bad { color:#ff9c8f; }
-#vote { display:flex; align-items:center; gap:4px; white-space:nowrap; } #vote span { color:var(--dim); margin-right:2px; } #vote [aria-pressed=true] { background:var(--text); color:#141517; }
+body { grid-template-columns:minmax(0,1fr); }
+#vote { display:flex; margin-left:auto; align-items:center; gap:4px; white-space:nowrap; } #vote span { color:var(--dim); margin-right:2px; } #vote [aria-pressed=true] { background:var(--text); color:#141517; }
 
 #waves { width:100%; height:172px; display:block; background:#0b0c0d; }
 
@@ -114,7 +115,7 @@ dialog { background:var(--panel); color:var(--text); border:1px solid var(--line
 dialog .danger { background:#b3372e; }
 dialog::backdrop { background:#0009; }
 dialog h2 { margin:0 0 14px; font-size:16px; } dialog p { color:var(--dim); margin:6px 0 12px; }
-dialog label { display:grid; grid-template-columns:90px 1fr; align-items:center; margin:10px 0; } dialog select { min-width:0; width:100%; } dialog label.tick { grid-template-columns:1fr auto; }
+dialog label { display:grid; grid-template-columns:90px 1fr; align-items:center; margin:10px 0; } dialog select { min-width:0; width:100%; } dialog label.tick { grid-template-columns:1fr auto; } dialog fieldset { border:1px solid var(--line); border-radius:3px; margin:14px 0; padding:4px 10px; } dialog legend { color:var(--dim); padding:0 4px; } #modes [aria-pressed=true] { background:var(--text); color:#141517; } dialog { max-height:92vh; overflow:auto; }
 dialog input[type=range] { appearance:auto; accent-color:var(--text); } dialog form { text-align:right; margin-top:14px; }
 #empty { padding:28px 16px; color:var(--dim); max-width:60ch; }
 body.drop #browser { box-shadow:inset 0 0 0 2px var(--on); }

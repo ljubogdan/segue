@@ -37,6 +37,13 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 - **No holes, no shouting matches**: every mix is rehearsed in advance, beat by beat. Where a recipe would empty the floor it is played with a lighter hand, where both songs go quiet the band carries on, and where both sing one steps back. The old song sinks a step at a time, measured in decibels as the ear hears it, and is still there through the change. Cuts wait for the end of a line and land on a strong part.
 - **Smooth joints**: the two grooves are compared and locked accent to accent, keys are matched by moving a track by a semitone, tempos meet half way before the mix, voices trade places instead of singing over each other, loudness is evened out, and live drummers are followed beat by beat.
 
+## Tell the DJ what you like
+
+- **Three modes**: *Listen* plays full songs with soft transitions and no band, *Party* goes for the best parts, *Show* adds more tricks and more band. *DJ settings* has every detail.
+- **Mix in and Mix out flags**: drag them on a deck's overview, and Automix comes in and leaves exactly there. Double-click gives a flag back to the DJ.
+- **Choose the moves**: switch off drops, effects, cuts, the band or borrowed words, set the longest transition, or keep every song at its own tempo.
+- **Not this one** picks another song. **Like**, **Dislike** and **Never these two** appear after each mix; once there are enough votes, and only if they help, Segue follows your taste.
+
 ## What you can do by hand
 
 - **Mixer**: three-band EQ, filter, volume and crossfader.

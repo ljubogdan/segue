@@ -12,15 +12,9 @@
   <h1>Segue</h1>
   <button id="auto" aria-pressed="false">Automix</button>
   <button id="mixnow" disabled title="Start the transition at the next bar (M)">Mix now</button>
+  <button id="notthis" hidden title="Pick another song instead">Not this one</button>
   <div id="status" role="status"></div>
-  <div id="vote" role="group" aria-label="How was that mix?" hidden>
-    <span>That mix?</span><button id="like" aria-pressed="false">Like</button><button id="dislike" aria-pressed="false">Dislike</button>
-    <select id="reason" aria-label="Why?" hidden><option value="">Why?</option><option>cut the singing</option><option>songs don’t fit</option><option>beats off</option><option>too empty</option><option>too long</option><option>too busy</option><option>loudness jump</option></select>
-    <button id="never" aria-pressed="false" title="Automix won’t mix these two into each other again">Never these two</button>
-  </div>
-  <label>Energy <select id="energy"><option value="0" selected>Journey</option><option value="3">Chill</option><option value="6">Groove</option><option value="9">Peak</option></select></label>
-  <label title="How much the DJ adds">Style <select id="style"><option value="clean">Smooth</option><option value="club" selected>Club</option><option value="wild">Wild</option></select></label>
-  <label title="How often the band plays along">Band <select id="band"><option value="auto" selected>DJ decides</option><option value="more">More</option><option value="off">Off</option></select></label>
+  <div id="modes" class="group" role="group" aria-label="Mode"><button data-mode="listen" aria-pressed="false" title="Full songs, soft transitions, no band">Listen</button><button data-mode="party" aria-pressed="true" title="The best parts, mixed like in a club">Party</button><button data-mode="show" aria-pressed="false" title="More tricks and more band">Show</button></div>
   <button id="djbtn" title="Play time, transitions and entry points">DJ settings</button>
   <button id="rec" aria-pressed="false" title="Record the mix to a file">Record</button>
   <button id="audiobtn" title="Headphones" aria-label="Headphones"><svg viewBox="0 0 20 18"><path d="M2 12V9a8 8 0 0 1 16 0v3"/><path d="M2 11h3v5H3.500a1.500 1.500 0 0 1-1.500-1.500zM18 11h-3v5h1.500a1.500 1.500 0 0 0 1.500-1.500z"/></svg></button>
@@ -50,7 +44,13 @@
     <button id="clear" disabled title="Empty the whole collection">Clear collection</button>
   </nav>
   <div id="browser">
-    <div class="find"><input id="find" type="search" placeholder="Search" aria-label="Search tracks"><span id="progress"></span><button id="reconnect" hidden title="Chrome asks again for access to your music after a restart">Reconnect music</button><button id="tracklist" hidden>Save tracklist</button></div>
+    <div class="find"><input id="find" type="search" placeholder="Search" aria-label="Search tracks"><span id="progress"></span>
+  <div id="vote" role="group" aria-label="How was that mix?" hidden>
+    <span>That mix?</span><button id="like" aria-pressed="false">Like</button><button id="dislike" aria-pressed="false">Dislike</button>
+    <select id="reason" aria-label="Why?" hidden><option value="">Why?</option><option>cut the singing</option><option>songs don’t fit</option><option>beats off</option><option>too empty</option><option>too long</option><option>too busy</option><option>loudness jump</option></select>
+    <button id="never" aria-pressed="false" title="Automix won’t mix these two into each other again">Never these two</button>
+  </div>
+    <button id="reconnect" hidden title="Chrome asks again for access to your music after a restart">Reconnect music</button><button id="tracklist" hidden>Save tracklist</button></div>
     <div class="scroll">
       <table><thead><tr></tr></thead><tbody id="list"></tbody></table>
       <p id="empty"></p>
@@ -66,13 +66,25 @@
 </dialog>
 <dialog id="dj" aria-labelledby="djhead">
   <h2 id="djhead">DJ settings</h2>
+  <label title="Journey builds up, peaks and breathes over and over">Energy <select id="energy"><option value="0" selected>Journey</option><option value="3">Chill</option><option value="6">Groove</option><option value="9">Peak</option></select></label>
+  <label title="How much the DJ adds">Style <select id="style"><option value="clean">Smooth</option><option value="club" selected>Club</option><option value="wild">Wild</option></select></label>
+  <label title="How often the band plays along">Band <select id="band"><option value="auto" selected>DJ decides</option><option value="more">More</option><option value="off">Off</option></select></label>
   <label>Play time <select id="maxplay"><option value="auto" selected>DJ decides</option><option value="0">Full track</option><option value="150">2:30</option><option value="90">1:30</option><option value="45">0:45</option></select></label>
   <label>Transition <select id="beats"><option value="auto" selected>DJ decides</option><option value="16">16 beats</option><option value="32">32 beats</option><option value="64">64 beats</option></select></label>
+  <label>Longest <select id="longest"><option value="auto" selected>No limit</option><option value="32">32 beats</option><option value="16">16 beats</option></select></label>
   <label>Start at <select id="enter"><option value="start">Beginning</option><option value="beat">First beat</option><option value="best" selected>Best part</option></select></label>
+  <fieldset><legend>The DJ may use</legend>
+    <label class="tick">Drops and build-ups <input id="use-drops" type="checkbox" checked></label>
+    <label class="tick">Effects: echo throws, flanger, gates, wobble <input id="use-effects" type="checkbox" checked></label>
+    <label class="tick">Cuts, scratches and backspins <input id="use-cuts" type="checkbox" checked></label>
+    <label class="tick">Live band and drum breaks <input id="use-live" type="checkbox" checked></label>
+    <label class="tick">Words of the old song over the new one <input id="use-words" type="checkbox" checked></label>
+  </fieldset>
+  <label class="tick">Keep every song at its own tempo <input id="own" type="checkbox"></label>
   <label class="tick" hidden>Hear the beat better (12 MB) <input id="hearbeat" type="checkbox"></label>
   <label class="tick" hidden>Hear the singing (39 MB) <input id="hearvoice" type="checkbox"></label>
   <p id="apartnote" hidden><span></span> <button id="together">Allow them again</button></p>
-  <p>Style, in the top bar, sets how much the DJ adds. Smooth keeps to long, gentle blends without extras. Club adds drums, risers and tricks where they fit. Wild does it more often.</p>
+  <p>Style sets how much the DJ adds. Smooth keeps to long, gentle blends without extras. Club adds drums, risers and tricks where they fit. Wild does it more often. Drag the flags on a deck’s overview to choose where a song comes in and where it leaves.</p>
   <form method="dialog"><button>Done</button></form>
 </dialog>
 <dialog id="audio" aria-labelledby="audiohead">
