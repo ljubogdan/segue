@@ -418,7 +418,7 @@ function setX(v) {
 const main = () => { const p = decks.filter((d) => d.playing && d.track); return p.length === 2 ? (xf < 0.5 ? A : B) : p[0] ?? null; };
 
 // ---------- library ----------
-const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 6;
+const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 7;
 const LONGEST = 45 * 60; // seconds; a decoded hour takes over a gigabyte
 const usable = (t) => t.info && !t.bad && t.info.duration <= LONGEST && (t.demo !== undefined || t.file || t.granted);
 async function fileOf(t) { return t.file ?? t.handle.getFile(); }
@@ -494,6 +494,7 @@ async function scan() {
         if (t.demo === undefined) { const f = await fileOf(t); if (f.size > 600e6) throw new Error('too big'); buf = await f.arrayBuffer(); Object.assign(t, readTags(buf)); }
         const b = await decode(t, C.RATE, buf), x = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c).slice());
         const info = await work({ x }, x.map((c) => c.buffer));
+        if (t.grid) { info.bpm = t.grid.bpm; info.confidence = Math.max(info.confidence, 3); C.setDown(info, t.grid.at); t.grid = undefined; }
         t.info = info; rank();
         if (tracks.includes(t)) { await persist(t, true); release(t); }
       } catch (e) { t.bad = e.message === 'protected' ? 'Protected' : true; }
@@ -549,7 +550,7 @@ async function restore() {
   for (const { version, ...t } of await Store.all('tracks')) {
     if (tracks.some((x) => x.id === t.id)) continue;
     const ok = version === VERSION && sound(t.info), name = nameOf(String(t.id).split('|')[0]);
-    addTrack({ ...t, title: t.title || name.title, artist: t.artist || '', cues: PADS.map((_, i) => (Number.isFinite(t.cues?.[i]) ? t.cues[i] : null)), art: t.art instanceof Blob ? t.art : undefined, info: ok ? t.info : null, stored: ok });
+    addTrack({ ...t, title: t.title || name.title, artist: t.artist || '', cues: PADS.map((_, i) => (Number.isFinite(t.cues?.[i]) ? t.cues[i] : null)), art: t.art instanceof Blob ? t.art : undefined, info: ok ? t.info : null, stored: ok, grid: !ok && t.info?.manual && t.info.bpm > 0 ? { bpm: t.info.bpm, at: t.info.anchor + t.info.down * 60 / t.info.bpm } : undefined }); // a beat grid fixed by hand outlives a new analysis
   }
   // What played last time goes to the back of the line.
   if (!recent.length) for (const id of Array.isArray(settings.lately) ? settings.lately : []) { const t = tracks.find((x) => x.id === id); if (t) recent.push(t); }
@@ -658,11 +659,24 @@ function grabbed(d, k) { mix?.free.add(d.name + k); if (k === 'tempo' && mix) ma
 function refreshNext() { const m = main(); if (auto && !mix && m && queue.length) { const o = other(m); if (o.auto && o.track !== queue[0]) prepare(o); } }
 async function prepare(d) {
   if (preparing) return;
-  const cur = other(d), t = queue.shift() ?? C.pickNext(tracks.filter(usable), cur.track, cur.rate, recent, wanted(), cur.lock && d.lock, Math.random) ?? (cur.track && usable(cur.track) ? cur.track : null); // a library of one repeats
-  if (!t) return;
-  preparing = true;
-  try { if (await d.load(t)) d.auto = true; } catch { if (t.info) t.bad = true; say(`Can’t read “${t.title}”. Picking another track.`, true); }
+  const cur = other(d); preparing = true;
+  const best = queue.length ? null : await draft(cur, cur.lock && d.lock).catch(() => null);
+  const t = queue.shift() ?? best?.song ?? C.pickNext(tracks.filter(usable), cur.track, cur.rate, recent, wanted(), cur.lock && d.lock, Math.random) ?? (cur.track && usable(cur.track) ? cur.track : null); // a library of one repeats
+  if (!t) { preparing = false; return; }
+  try { if (await d.load(t)) { d.auto = true; if (best && best.song === t && cur.track?.info === best.from) plan = { key: null, a: best.from, to: t, chance: best.chance }; } } catch { if (t.info) t.bad = true; say(`Can’t read “${t.title}”. Picking another track.`, true); }
   preparing = false; renderList();
+}
+// Drafts whole mixes with the best few songs and keeps the one the judge likes: song, exit, entry and move together.
+let ears = null;
+async function draft(cur, lock) {
+  const a = cur.track?.info; if (!a?.full || !cur.playing) return null;
+  const songs = C.pickNext(tracks.filter(usable), cur.track, cur.rate, recent, wanted(), lock, 'list'); if (!songs || songs.length < 2) return null;
+  await Promise.all(songs.map((t) => hydrate(t).catch(() => null)));
+  if (!ears || ears.size !== tracks.length) { ears = C.earshot(tracks); ears.size = tracks.length; }
+  const list = songs.filter((t) => t.info?.full).map((t) => ({ t, b: C.entry(t.info, enter()), level: t.level, apart: ears(a, t.info) }));
+  const best = Brain.choose(list, { a: tuned(cur), entered: cur.entered, aRate: cur.rate, lock, levelA: cur.track.level, energy: wanted(), style: $('style').value, band: $('band').value, maxPlay: maxPlay(), beats: beats(), recent: kinds, lately: players });
+  for (const t of songs) if (t !== best?.song) release(t); // waveforms are big
+  return best && { ...best, from: a };
 }
 function played(t) { history.unshift(t); log.push({ t, at: Date.now() }); recent.push(t); while (recent.length > C.restFor(tracks.length)) recent.shift(); remember('lately', recent.map((x) => x.id).filter(Boolean)); }
 // The next move, decided as soon as both tracks are known and kept until something changes.

@@ -144,6 +144,41 @@ function SegueBrain(C, M, Ear) {
     return { kind, chance: chance[0], exact: !!out.exact, leave: kind === 'double' ? drop - 16 * beatOf(a) : out.at - early, why: kind === 'double' ? 'both drops land together' : out.why, drop, count, band, player, luck: Math.floor(chance[2] * 1e6), quietBand: level === 'off', clash, shift: fit.shift, synced };
   }
 
+  // ---------- the judge ----------
+  // What a whole plan costs: this song, this way out, this way in, this move. The unit is log-odds of a listener liking the mix.
+  // First values come from a published set of 224 votes (github.com/R0otDrigo/dj-auto, ESTADO.md); your own votes should replace them.
+  const TASTE = { tempo: 1, move: 1, sound: 1, entry: 1, exit: 1, voices: 1, step: 1, key: 1, weak: 1, groove: 1, energy: 1 };
+  function judge({ a, b, aPos, now, m, p, apart = 0.5, off = 0 }, taste = TASTE) {
+    const P = C.steady(a) ? beatOf(a) : 0.5, Pb = C.steady(b) ? beatOf(b) : 0.5, fade = p.synced && (CLASSIC[p.kind] || M[p.kind]?.type === 'fade'), end = p.when + p.dur;
+    const jump = C.steady(a) && C.steady(b) ? Math.abs(C.matchRate(a.bpm, b) - 1) : 0.1;
+    const A = (t) => aPos + (t - now), B = (t) => p.bPos + Math.max(0, t - p.bStart) * p.bRate;
+    // Where the new song takes the front, against its own big moments.
+    const front = fade && (M[p.kind]?.mid || p.kind === 'double') ? p.when + p.dur / 2 : Math.max(p.bStart, fade ? end : p.bStart), miss = Math.min(...[b.best, b.drop].filter(Number.isFinite).map((x) => Math.abs(B(front) - x) / Pb), 64);
+    // Leaving just before the old song gets to its strongest part.
+    const out = (a.parts ?? []).filter((x) => x.at > A(p.when) - 2 * P), here = out[0], soon = out.slice(1, 3), robbed = here && soon.some((x) => x.power > here.power + 0.15 && x.power > 0.9) ? 1 : 0;
+    let both = 0; if (fade && a.ear && b.ear) for (let k = 0; k < p.solo; k++) { const h = hands(p, (k + 0.5) / p.solo), t = p.when + k * P; if (h.from.mid > -0.3 && h.to.mid > -0.3 && h.x > 0.15 && h.x < 0.85 && Ear.leadAt(a.ear, A(t), P) > 0.5 && Ear.leadAt(b.ear, B(t), P) > 0.5) both += P; }
+    const before = C.loudAt(a, A(p.when) - 8 * P, 8 * P) || 0.5, after = C.loudAt(b, B(end), 8 * Pb) || 0.01, db = Math.abs(20 * Math.log10(after / before));
+    const parts = {
+      tempo: jump < 0.04 ? jump * 10 : jump < 0.08 ? 0.4 + (jump - 0.04) * 25 : Math.min(2.4, 1.4 + (jump - 0.08) * 15), move: jump < 0.08 && !p.synced ? 0.9 : 0, // no beat-match although it was possible
+      sound: Math.max(0, apart - 0.5) * 1.8, entry: Math.min(1.4, Math.max(0, miss - 2) / 14 * 1.4), exit: 0.7 * robbed, voices: Math.min(2, Math.max(0, both - 1) * 0.25),
+      step: Math.max(0, db - 3) * 0.35, key: fade ? 0.25 * Math.max(0, (m.clash ?? 0) - 1) + 0.15 * Math.abs(m.shift ?? 0) : 0, weak: Math.max(0, 0.7 - after) * 3, groove: fade ? 0.6 * Math.max(0, 0.6 - (p.fit ?? 0.6)) : 0, energy: 0.18 * off,
+    };
+    return { cost: Object.keys(parts).reduce((s, k) => s + parts[k] * (taste[k] ?? 1), 0), parts };
+  }
+  // Drafts a few dozen complete plans and picks one of the best, never always the same one. `songs` are { t, b, level, apart }.
+  function choose(songs, base, { tries = 4, random = Math.random, taste = TASTE, heat = 0.15 } = {}) {
+    const drafts = [];
+    for (const s of songs) for (let i = 0; i < tries; i++) {
+      const chance = [random(), random(), random()], m = nextMove({ ...base, b: s.b, levelB: s.level, chance }), aPos = m.leave - 2 * base.aRate;
+      if (!(m.leave > 0)) continue;
+      const p = planMove(m, { a: base.a, aPos, aRate: base.aRate, b: s.b, now: 0, lock: base.lock });
+      drafts.push({ song: s.t, chance, kind: p.kind, ...judge({ a: base.a, b: s.b, aPos, now: 0, m, p, apart: s.apart, off: Math.abs((s.level ?? 5) - base.energy) }, taste) });
+    }
+    if (!drafts.length) return null;
+    drafts.sort((x, y) => x.cost - y.cost); const w = drafts.map((d) => Math.exp((drafts[0].cost - d.cost) / heat)); let r = random() * w.reduce((s, x) => s + x, 0);
+    return drafts.find((_, i) => (r -= w[i]) <= 0) ?? drafts[0];
+  }
+
   // Listens ahead: the quietest moment while one track hands over to the other.
   function quietest(a, aPos, aRate, b, bPos, bRate, dur) {
     let low = Infinity;
@@ -428,6 +463,6 @@ function SegueBrain(C, M, Ear) {
     const quiet = (k) => Ear.leadAt(a.ear, x.at + k * P, 4 * P) < 0.4, solo = PLAYERS[x.player]?.solo && n >= 8 && quiet(n - 8) && quiet(n - 4);
     return [...compose(x.player, H, T, 0, n, (u, k) => 0.8 * swell(u) * (quiet(k) ? 1 : 0.75), luck), ...(solo ? riff(x.player, H, T, n - 8, n, 0.75, luck) : []), ...pattern(drums, T, 0, n, (u) => 0.4 * swell(u))].sort((p, q) => p.t - q.t);
   }
-  return { PLAYERS, hands, sounds, duet, harmony, compose, riff, touchNotes, chant, leave, nextMove, planMove, score, pattern, touches };
+  return { PLAYERS, judge, choose, hands, sounds, duet, harmony, compose, riff, touchNotes, chant, leave, nextMove, planMove, score, pattern, touches };
 }
 if (typeof module !== 'undefined') module.exports = (C) => SegueBrain(C, require('./moves.js'), require('./ear.js'));

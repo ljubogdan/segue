@@ -69,6 +69,7 @@ function DJCore() {
     out.drop = out.start; out.outro = out.end;
     out.energy = mean * fps * (0.5 + 0.5 * out.bpm / 125);
     out.key = findKey(x, sr);
+    out.turns = steady(out) ? turns(x, sr, out) : null; out.tone = tone(x, sr);
     pack(out);
     layout(out);
     return out;
@@ -95,7 +96,11 @@ function DJCore() {
         let d = 0; for (let j = 0; j < 4; j++) d += v[i + j] - v[i - 4 + j];
         score[i % 4] += d * d;
       }
-      t.down = score.indexOf(Math.max(...score));
+      // Energy alone is fooled by drums that hit all four beats alike. Chord changes know better, so they count double,
+      // as far as there are any: without chords all four numbers are about the same and mean nothing.
+      const even = (v) => { const m = v.reduce((a, q) => a + q, 0) / 4, d = Math.sqrt(v.reduce((a, q) => a + (q - m) ** 2, 0) / 4) || 1; return v.map((q) => (q - m) / d); };
+      const e1 = even(score), h1 = t.turns ? even(t.turns) : [0, 0, 0, 0], usual = t.turns ? t.turns.reduce((a, q) => a + q, 0) / 4 || 1 : 1, trust = t.turns ? 2 * Math.min(1, (Math.max(...t.turns) / usual - 1) / 0.3) : 0, vote = e1.map((q, i) => q + trust * h1[i]);
+      t.down = vote.indexOf(Math.max(...vote));
     }
     groove(t, beats);
     structure(t, L, F, H, beats);
@@ -122,6 +127,32 @@ function DJCore() {
     while (b > last * 4 && [1, 2, 3, 4].filter((k) => hit(b - k) > lb).length < 3 + (hit(b - 1) > lb ? 0 : 9)) b--;
     t.in = at(a) - t.start < 2 * P ? t.start : at(a + (4 - past(a)) % 4); t.out = Math.min(t.end, at(b + 1 - past(b + 1)));
     if (t.out - t.in < 32 * P) { t.in = t.start; t.out = t.end; }
+  }
+
+  // Takes the beats and bar starts a neural tracker heard (seconds) and turns them into Segue's own exact grid.
+  // The network decides which tempo, which beat and which bar; the onsets decide the milliseconds.
+  function adopt(t, { beats, downs }) {
+    if (!beats || beats.length < 24) return t;
+    const gaps = beats.slice(1).map((b, i) => b - beats[i]), mid = [...gaps].sort((a, b) => a - b)[gaps.length >> 1], even = gaps.filter((g) => Math.abs(g / mid - 1) < 0.12);
+    if (even.length < 0.7 * gaps.length) return t; // it isn't sure itself
+    let P = even.reduce((s, g) => s + g, 0) / even.length, k = 1; while (60 / P > 180) { P *= 2; k *= 2; } while (60 / P < 70) { P /= 2; k /= 2; } // k: network beats in one of ours
+    const same = Math.abs(t.bpm * P / 60 - 1) < 0.02;
+    if (!same) t.bpm = refine(t, 60 / P, 60 / P * 0.02);
+    P = 60 / t.bpm;
+    // Where the beat falls: every second or fourth network beat may be ours, so try each and keep the one with the most bar starts on it.
+    const near = (x, a) => { const d = (((x - a) % P) + P) % P; return Math.min(d, P - d); };
+    const phase = (list) => { let re = 0, im = 0; for (const b of list) { re += Math.cos(2 * Math.PI * b / P); im += Math.sin(2 * Math.PI * b / P); } return ((Math.atan2(im, re) / (2 * Math.PI) * P) + P) % P; };
+    const hint = phase(downs.length > 7 ? downs : beats.filter((_, i) => i % Math.max(1, k) === 0)), g = fold(t, 0, t.duration, hint, 0.12);
+    t.anchor = near(g.phase, hint) < 0.05 ? g.phase : hint; t.drifts = drifts(t);
+    const fits = beats.filter((b) => near(b, t.anchor) < 0.06 || (k > 1 && near(b, t.anchor + P / 2) < 0.06)).length / beats.length;
+    // Beats in a bar, and which one is first.
+    const per = downs.slice(1).map((d, i) => Math.round((d - downs[i]) / P)), count = {}; for (const n of per) if (n > 0 && n < 13) count[n] = (count[n] ?? 0) + 1;
+    const usual = +(Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 4), share = (count[usual] ?? 0) / Math.max(1, per.length), vote = [0, 0, 0, 0]; t.meter = (usual === 3 || usual === 6) && share > 0.7 ? 3 : share < 0.5 ? 0 : 4; // 0: it can't tell
+    for (const d of downs) vote[((Math.round((d - t.anchor) / P) % 4) + 4) % 4]++;
+    if (t.turns && !same) t.turns = null;
+    const e = t.turns ?? [0, 0, 0, 0], top = Math.max(1e-9, ...e); if (k > 1) for (let i = 0; i < 4; i++) vote[i] += 0.3 * downs.length * e[i] / top; // half tempo: two beats tie, harmony breaks it
+    t.down = vote.indexOf(Math.max(...vote)); t.confidence = Math.max(t.confidence, fits > 0.8 ? 3 : 0); t.sure = fits; t.net = true;
+    return layout(t, true);
   }
 
   // Beat grid corrections made by hand. They switch off the local drift correction.
@@ -173,6 +204,44 @@ function DJCore() {
     const most = [0, 1, 2].map((k) => Math.max(1e-9, ...raw.map((p) => p.v[k]))), sum = (p) => p.v.reduce((s, v, k) => s + v / most[k], 0), full = Math.max(1e-9, ...raw.map(sum));
     t.parts = raw.map((p) => ({ at: p.at, power: sum(p) / full, bass: p.v[0] / most[0] }));
     t.outro = Math.min(t.outro, t.out);
+  }
+
+  // How a song sounds, in 32 numbers: the usual shape of its spectrum and how much that shape moves (16 MFCCs, mean and spread).
+  function tone(x, sr) {
+    const N = 1024, M = 32, K = 16, re = new Float64Array(N), im = new Float64Array(N), mel = (f) => 2595 * Math.log10(1 + f / 700), hz = (m) => 700 * (10 ** (m / 2595) - 1);
+    const pts = Array.from({ length: M + 2 }, (_, i) => hz(mel(40) + (mel(sr * 0.48) - mel(40)) * i / (M + 1)) * N / sr), sum = new Float64Array(K), sq = new Float64Array(K); let n = 0;
+    const loud = Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length) || 1;
+    for (let o = 0; o + N <= x.length; o += 4 * N) {
+      for (let i = 0; i < N; i++) { re[i] = x[o + i] / loud * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); im[i] = 0; } fft(re, im);
+      const e = Float64Array.from({ length: M }, (_, m) => { let v = 1e-4; for (let k = Math.ceil(pts[m]); k < pts[m + 2]; k++) v += (re[k] * re[k] + im[k] * im[k]) * (k < pts[m + 1] ? (k - pts[m]) / (pts[m + 1] - pts[m]) : (pts[m + 2] - k) / (pts[m + 2] - pts[m + 1])); return Math.log(v); });
+      for (let k = 0; k < K; k++) { let c = 0; for (let m = 0; m < M; m++) c += e[m] * Math.cos(Math.PI * (k + 1) * (m + 0.5) / M); sum[k] += c; sq[k] += c * c; } n++;
+    }
+    return n ? [...Array.from(sum, (v) => v / n), ...Array.from(sq, (v, k) => Math.sqrt(Math.max(0, v / n - (sum[k] / n) ** 2)))].map((v) => +v.toFixed(3)) : null;
+  }
+  // How different two songs of this library sound: 0 twins, 0.5 an average pair, 1 opposites. Build it again when the library changes.
+  function earshot(tracks) {
+    const list = tracks.filter((t) => t.info?.tone), D = list[0]?.info.tone.length ?? 0, mid = new Float64Array(D), dev = new Float64Array(D);
+    for (let k = 0; k < D; k++) { for (const t of list) mid[k] += t.info.tone[k] / list.length; for (const t of list) dev[k] += (t.info.tone[k] - mid[k]) ** 2 / list.length; dev[k] = Math.sqrt(dev[k]) || 1; }
+    const gap = (a, b) => { let s = 0; for (let k = 0; k < D; k++) s += ((a.tone[k] - b.tone[k]) / dev[k]) ** 2; return Math.sqrt(s / D); }, seen = [];
+    for (let i = 0; i < 600 && list.length > 2; i++) { const a = list[(i * 7919) % list.length], b = list[(i * 104729 + 13) % list.length]; if (a !== b) seen.push(gap(a.info, b.info)); } seen.sort((x, y) => x - y);
+    return (a, b) => { if (!a?.tone || !b?.tone || seen.length < 20) return 0.5; const d = gap(a, b); let lo = 0, hi = seen.length; while (lo < hi) { const m = (lo + hi) >> 1; if (seen[m] < d) lo = m + 1; else hi = m; } return lo / seen.length; };
+  }
+
+  // How much the harmony changes on each of the four beats, as one number per beat position.
+  function turns(x, sr, t) {
+    const P = 60 / t.bpm, N = 8192, L = Math.min(N, Math.round(P * sr * 0.8)), re = new Float64Array(N), im = new Float64Array(N), sum = [0, 0, 0, 0], cnt = [0, 0, 0, 0];
+    const from = Math.ceil(45 * N / sr), to = Math.floor(1800 * N / sr), slot = Int8Array.from({ length: to }, (_, k) => { const f = Math.max(1, k) * sr / N; return (((Math.round(69 + 12 * Math.log2(f / 440)) % 12) + 12) % 12) + (f < 180 ? 0 : 12); });
+    let was = null;
+    for (let b = 0; ; b++) {
+      const o = Math.round((t.anchor + (b + 0.12) * P) * sr); if (o + L > x.length) break;
+      re.fill(0); im.fill(0); for (let i = 0; i < L; i++) re[i] = x[o + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / L));
+      fft(re, im);
+      const c = new Float64Array(24); for (let k = from; k < to; k++) c[slot[k]] += Math.hypot(re[k], im[k]);
+      for (const h of [0, 12]) { let e = 1e-9; for (let k = h; k < h + 12; k++) e += c[k] * c[k]; e = Math.sqrt(e); for (let k = h; k < h + 12; k++) c[k] /= e; }
+      if (was) { let s = 0; for (let k = 0; k < 24; k++) s += c[k] * was[k]; sum[b % 4] += 1 - s / 2; cnt[b % 4]++; }
+      was = c;
+    }
+    return cnt[3] ? sum.map((s, i) => s / cnt[i]) : null;
   }
 
   // Musical key from the pitch-class profile (Krumhansl), shown as a Camelot code.
@@ -353,6 +422,7 @@ function DJCore() {
       return e + off * 20 + (off > 0.08 ? 1.5 : 0) + Math.min(3, lock ? tune(current.info.key, t.info.key).clash + Math.abs(tune(current.info.key, t.info.key).shift) * 0.4 : keyClash(current.info.key, rate, t.info.key, r)) * 0.35;
     };
     const ranked = list.map((t) => ({ t, c: cost(t) })).sort((x, y) => x.c - y.c);
+    if (random === 'list') return ranked.slice(0, 14).map((x) => x.t);
     if (!random || ranked.length < 2) return ranked[0]?.t ?? null;
     // Several tracks usually fit about as well. Choosing among them keeps two nights from sounding the same.
     const good = ranked.filter((x) => x.c < ranked[0].c + (current ? 0.8 : 1)).slice(0, 12), weight = (x) => Math.exp((ranked[0].c - x.c) / 0.4);
@@ -393,6 +463,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, analyze, layout, entry, loudAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, analyze, adopt, layout, entry, loudAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, steady, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

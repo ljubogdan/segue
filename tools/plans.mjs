@@ -1,0 +1,22 @@
+// Scores the planner: 1,200 mixes on paper, today's way of choosing against the judge, on the same songs.
+//   node tools/plans.mjs ../segue-songs [club|clean|wild]     Needs ffmpeg. The first run analyzes every song and keeps the result.
+import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { execFileSync } from 'node:child_process';
+const need = createRequire(import.meta.url), C = need('../core.js'), Ear = need('../ear.js'), Brain = need('../brain.js')(C), dir = process.argv[2] ?? '../segue-songs', style = process.argv[3] ?? 'club', store = path.join(dir, 'analysis.json');
+const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.name === '.git' ? [] : e.isDirectory() ? walk(path.join(d, e.name)) : /\.(mp3|ogg|opus|flac|wav)$/i.test(e.name) && (fs.statSync(path.join(d, e.name), { throwIfNoEntry: false })?.size ?? 0) > 4e5 ? [path.join(d, e.name)] : []));
+let lib = fs.existsSync(store) ? JSON.parse(fs.readFileSync(store)) : null;
+if (!lib) { lib = []; for (const f of walk(dir)) { let b; try { b = execFileSync('ffmpeg', ['-v', 'quiet', '-i', f, '-f', 'f32le', '-ac', '2', '-ar', String(C.RATE), '-'], { maxBuffer: 1 << 30 }); } catch { continue; } const x = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), n = x.length >> 1; if (n < 60 * C.RATE || n > 600 * C.RATE) continue; const l = new Float32Array(n), r = new Float32Array(n); for (let i = 0; i < n; i++) { l[i] = x[2 * i]; r[i] = x[2 * i + 1]; } const t = C.analyze(C.mono([l, r])); t.ear = Ear.listen([l, r], t, C.RATE); for (const k of ['low', 'full', 'high', 'onset']) t[k] = Array.from(t[k]); lib.push({ title: path.basename(f), info: t }); } [...lib].sort((a, b) => a.info.energy - b.info.energy).forEach((z, i) => { z.level = 1 + Math.round(9 * i / (lib.length - 1)); }); fs.writeFileSync(store, JSON.stringify(lib)); }
+const near = C.earshot(lib), N = 400;
+function play(judge, seed) {
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, S = { 'new song arrives on its big moment': 0, 'songs that clash in sound': 0, 'leaves just before the peak': 0, 'loudness jumps 6 dB or more': 0, 'not beat-matched': 0, 'tempo moved more than 4%': 0, 'cost': 0 }, kinds = []; let cur = null, recent = [], entered = 0, ms = 0; const seen = new Set();
+  for (let n = 0; n < N; n++) {
+    if (!cur || n % 25 === 0) { cur = lib[Math.floor(rnd() * lib.length)]; entered = cur.info.best; recent = [cur]; }
+    const energy = [4, 5, 6, 7, 8, 9, 8, 6][n % 8], a = cur.info, t0 = performance.now(); let next, chance;
+    if (judge) { const d = Brain.choose(C.pickNext(lib, cur, 1, recent, energy, true, 'list').map((t) => ({ t, b: C.entry(t.info, 'best'), level: t.level, apart: near(a, t.info) })), { a, entered, aRate: 1, levelA: cur.level, energy, style, recent: kinds, lock: true }, { random: rnd }); next = d.song; chance = d.chance; } else { next = C.pickNext(lib, cur, 1, recent, energy, true, rnd); chance = [rnd(), rnd(), rnd()]; }
+    ms += performance.now() - t0; const b = C.entry(next.info, 'best'), m = Brain.nextMove({ a, b, entered, levelA: cur.level, levelB: next.level, energy, style, recent: kinds, chance, lock: true }), aPos = m.leave - 2, p = Brain.planMove(m, { a, aPos, aRate: 1, b, now: 0, lock: true }), far = near(a, next.info), j = Brain.judge({ a, b, aPos, now: 0, m, p, apart: far, off: Math.abs(next.level - energy) });
+    const v = [j.parts.entry < 0.01, far > 0.667, j.parts.exit > 0, j.parts.step > 1.05, !p.synced, C.steady(a) && C.steady(b) && Math.abs(C.matchRate(a.bpm, b) - 1) > 0.04, j.cost]; Object.keys(S).forEach((k, i) => { S[k] += +v[i] / N; });
+    seen.add(p.kind); kinds.push(p.kind); if (kinds.length > 14) kinds.shift(); recent.push(next); if (recent.length > C.restFor(lib.length)) recent.shift(); entered = p.bPos; cur = next;
+  }
+  return { ...S, kinds: seen.size, ms: ms / N };
+}
+const mean = (judge) => { const r = [5, 6, 7].map((s) => play(judge, s)); return Object.fromEntries(Object.keys(r[0]).map((k) => [k, r.reduce((s, x) => s + x[k], 0) / 3])); }, was = mean(false), is = mean(true);
+console.log(`${lib.length} songs, ${3 * N} mixes, ${style}`.padEnd(40), 'today'.padStart(8), 'judge'.padStart(8)); for (const k in was) { const f = (v) => (['cost', 'kinds', 'ms'].includes(k) ? v.toFixed(k === 'cost' ? 2 : 0) : (100 * v).toFixed(0) + '%').padStart(8); console.log(k.padEnd(40), f(was[k]), f(is[k])); }
