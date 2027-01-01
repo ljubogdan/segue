@@ -108,6 +108,14 @@ function SegueEar() {
   function mean(list, e, pos, sec) { let s = 0, n = 0; for (let i = beatAt(e, pos), z = Math.max(i + 1, Math.ceil((pos + sec - e.from) / e.step - 0.1)); i < z && i < list.length; i++) { s += list[i]; n++; } return n ? s / n / 100 : 0; }
   // How much singing or soloing there is in a stretch, and how clear its chords are. Both 0 to 1.
   const leadAt = (e, pos, sec) => (e ? mean(e.lead, e, pos, sec) : 0), sureAt = (e, pos, sec) => (e ? mean(e.sure, e, pos, sec) : 0);
-  return { listen, chordAt, leadAt, sureAt };
+  // The voice model hears how much of the sound is a voice, many times a second. Kept as one number per beat, 0 to 100, averaged
+  // over a second. A share of 0.08 is where singing begins, and it comes out as 50, the same line `lead` is judged by.
+  function voice(e, share, hop, edge = 2048 / 44100) {
+    const sum = new Float64Array(share.length + 1); share.forEach((v, i) => { sum[i + 1] = sum[i] + v; }); const at = (s) => Math.min(share.length, Math.max(0, Math.round((s - edge) / hop)));
+    return e.chord.map((_, b) => { const mid = e.from + (b + 0.5) * e.step, half = Math.max(0.5, e.step / 2), x = at(mid - half), y = at(mid + half); return y > x ? Math.round(100 * Math.min(1, (sum[y] - sum[x]) / (y - x) / 0.16)) : 0; });
+  }
+  // Singing in a stretch of track t, 0 to 1: the real voice if the model heard it, otherwise whatever stands out.
+  const sungAt = (t, pos, sec) => (t.voice && t.ear ? mean(t.voice, t.ear, pos, sec) : leadAt(t.ear, pos, sec));
+  return { listen, voice, chordAt, leadAt, sungAt, sureAt };
 }
 if (typeof module !== 'undefined') module.exports = SegueEar();

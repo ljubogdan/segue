@@ -214,7 +214,7 @@ class Deck {
     else if (this.mode === 'Band') this.jam(i, true); else if (this.mode === 'Players') this.sitIn(i, true);
     else {
       if (!this.hands()) return;
-      info.found ??= { bpm: info.bpm, anchor: info.anchor, down: info.down, confidence: info.confidence };
+      info.found ??= { bpm: info.bpm, anchor: info.anchor, down: info.down, confidence: info.confidence, shaky: info.shaky };
       if (i < 2 && this.bpm) { const k = i ? 2 : 0.5; if (info.bpm * k < 40 || info.bpm * k > 300) return say('The tempo has to stay between 40 and 300 BPM.', true); C.scaleGrid(info, k); }
       if (i === 2) {
         const now = performance.now(); if (now - this.taps.at(-1) > 2000) this.taps = [];
@@ -326,7 +326,7 @@ class Deck {
 
   async load(track) {
     const token = ++this.token;
-    this.padsOff(); this.stop(); const before = this.track; this.track = track; this.buffer = null; if (before && before !== track) release(before); this.loop = null; this.ease = false; this.pos = 0; this.loading = true;
+    this.padsOff(); this.stop(); const before = this.track; this.track = track; this.buffer = null; if (before && before !== track) { release(before); setTimeout(listenClosely, 2000); } this.loop = null; this.ease = false; this.pos = 0; this.loading = true;
     this.label();
     let buffer;
     try { await ready; await hydrate(track); buffer = await decode(track); } finally { if (token === this.token) this.loading = false; }
@@ -404,7 +404,7 @@ class Deck {
 }
 
 const tracks = [], recent = [], queue = [], history = [], log = [];
-const MOVES = SegueMoves(), Brain = SegueBrain(C, MOVES, SegueEar()), band = new SegueBand(ctx, master);
+const MOVES = SegueMoves(), Ear = SegueEar(), Brain = SegueBrain(C, MOVES, Ear), band = new SegueBand(ctx, master);
 let xf = 0, auto = false, mix = null, preparing = false, dragged = null, selected = null, view = 'all', sort = { by: null, dir: 1 };
 const A = new Deck('A'), B = new Deck('B'), decks = [A, B];
 const other = (d) => (d === A ? B : A);
@@ -455,8 +455,8 @@ function release(t) { if (t.stored && !decks.some((d) => d.track === t)) for (co
 // Analysis uses most of the processor cores, each with its own worker.
 const LANES = clamp((navigator.hardwareConcurrency || 4) - 2, 1, 6);
 const workerUrl = URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})(),V=(${SegueVoice.toString()})(),E=(${SegueEar.toString()})();
-const hear=(x)=>{const t=C.analyze(C.mono(x));t.ear=E.listen(x,t,C.RATE);return t;};
-onmessage=({data:{id,x,demo,sr,alac,sing}})=>{try{const r=sing?V.hook(...sing):alac?L.decode(alac):x?hear(x):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' }));
+const hear=(x,heard)=>{let t=C.analyze(C.mono(x));if(heard)t=C.settle(t,heard);t.ear=E.listen(x,t,C.RATE);return t;};
+onmessage=({data:{id,x,heard,demo,sr,alac,sing}})=>{try{const r=sing?V.hook(...sing):alac?L.decode(alac):x?hear(x,heard):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' }));
 // Analysis blocks a worker for a while, so the clock gets its own.
 const clock = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),50)"], { type: 'text/javascript' })));
 clock.onmessage = () => tick();
@@ -504,8 +504,60 @@ async function scan() {
   await Promise.all(workers.map((_, n) => lane(n)));
   $('progress').textContent = '';
   scanning = false;
-  if (waiting().length) scan(); // files that arrived at the last moment
+  if (waiting().length) scan(); else listenClosely(); // or files arrived at the last moment
 }
+
+// ---------- listening closely ----------
+// Two small neural networks go over the library once more: one hears the beat and the bar, the other where somebody sings.
+// Songs are playable before that, and everything works without them. They need a web server and the files in net/.
+const MODELS = { beat: 'beat_this_small', voice: 'vocals.fp16' }, have = {}, LONG = 15 * 60;
+const small = navigator.userAgentData?.mobile || /Android|iPhone|iPad|Mobile/.test(navigator.userAgent) || navigator.deviceMemory <= 4;
+const wants = (kind) => have[kind] && (settings[`hear-${kind}`] ?? (kind === 'beat' && !small));
+const unheard = (kind) => tracks.filter((t) => usable(t) && t.demo === undefined && t.info.duration <= LONG && !decks.some((d) => d.track === t) && (kind === 'beat' ? !t.info.heard && !t.info.manual : !t.info.voice && !t.info.deaf && t.info.ear));
+function openEar(kind) {
+  const w = new Worker('listen.js', { name: kind }), asked = new Map(); let n = 0, gone = null;
+  const close = (e) => { gone = e; w.terminate(); for (const j of asked.values()) j.no(e); asked.clear(); };
+  w.onmessage = ({ data }) => { const j = asked.get(data.id); asked.delete(data.id); data.e ? j?.no(new Error('model')) : j?.ok(data.r); }; w.onerror = () => close(new Error('model'));
+  return { kind, close: () => close(new Error('closed')), ask: (...x) => new Promise((ok, no) => { if (gone) return no(gone); asked.set(++n, { ok, no }); w.postMessage({ id: n, x }, x.map((c) => c.buffer)); }) };
+}
+let ear = null, listening = false;
+async function listenClosely() {
+  if (listening || scanning) return;
+  listening = true;
+  for (const kind of ['beat', 'voice']) { // never both at once
+    while (wants(kind)) {
+      if (scanning) { await new Promise((r) => setTimeout(r, 400)); continue; }
+      const todo = unheard(kind), t = queue.find((x) => todo.includes(x)) ?? todo[0]; // what plays next comes first
+      if (!t) break;
+      $('progress').textContent = `${kind === 'beat' ? 'Listening closely' : 'Listening for singing'}, ${todo.length} left`;
+      const info = t.info; ear ??= openEar(kind);
+      try { await (kind === 'beat' ? hearBeat : hearVoice)(t, ear); } catch (e) {
+        if (e.message === 'model') have[kind] = false; if (['model', 'closed'].includes(e.message)) ear = null; else if (t.info === info) info[kind === 'beat' ? 'heard' : 'deaf'] = 'no'; // not this one, until the next visit
+      }
+    }
+    ear?.close(); ear = null;
+  }
+  listening = false; if (!scanning) $('progress').textContent = '';
+}
+const calm = (t, info) => t.info === info && tracks.includes(t) && !decks.some((d) => d.track === t); // nobody touched it meanwhile
+async function hearBeat(t, ear) {
+  const info = t.info, SR = 22050; let b = await decode(t, SR);
+  const cut = (from) => { const o = Math.floor(from * SR), x = C.mono(Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c).slice(o, o + C.LISTEN * SR))); return { x, at: o / SR }; };
+  const [first, second] = C.windows(b.duration).map(cut); b = null;
+  const hear = async ({ x, at }) => { const r = await ear.ask(x); return { beats: r.beats.map((v) => v + at), downs: r.downs.map((v) => v + at) }; }, heard = [await hear(first)];
+  const y = await decode(t, C.RATE), again = () => { const x = Array.from({ length: y.numberOfChannels }, (_, c) => y.getChannelData(c).slice()); return work({ x, heard }, x.map((c) => c.buffer)); };
+  let fresh = await again(); if (!C.clear(fresh) && second) { heard.push(await hear(second)); fresh = await again(); }
+  if (!calm(t, info) || info.manual) return;
+  fresh.heard = 'yes'; t.info = fresh; rank(); await persist(t, true); release(t); renderList();
+}
+async function hearVoice(t, ear) {
+  const info = t.info, SR = 44100, N = 4096, H = 1024, piece = 1024; // frames in one go, 24 seconds
+  const b = await decode(t, SR), L = b.getChannelData(0), R = b.getChannelData(Math.min(1, b.numberOfChannels - 1)), share = []; let hop = H / SR;
+  for (let o = 0; o + N <= L.length; o += piece * H) { const end = o + (piece - 1) * H + N, r = await ear.ask(L.slice(o, end), R.slice(o, end)); hop = r.hop; share.push(...r.share); if (!calm(t, info)) return; }
+  info.voice = Ear.voice(info.ear, share, hop); await persist(t, false); renderList();
+}
+for (const kind in MODELS) { const box = $(`hear${kind}`); box.onchange = () => { remember(`hear-${kind}`, box.checked); if (!box.checked && ear?.kind === kind) ear.close(); listenClosely(); }; }
+if (/^https?:$/.test(location.protocol)) Promise.all(Object.entries(MODELS).map(async ([kind, file]) => { have[kind] = await fetch(`net/${file}.onnx`, { method: 'HEAD' }).then((r) => r.ok, () => false); const box = $(`hear${kind}`); box.parentElement.hidden = !have[kind]; box.checked = !!wants(kind); })).then(listenClosely);
 const nameOf = (file) => { const name = file.replace(/\.\w+$/, ''), m = /^(?:\d+[.\s-]+)?(.+?) - (.+)$/.exec(name); return { title: m ? m[2] : name, artist: m ? m[1] : '' }; };
 const addTrack = (t) => tracks.push({ cues: PADS.map(() => null), album: '', ...t });
 const isAudio = (f) => f.type?.startsWith('audio/') || /\.(mp3|flac|m4a|aac|ogg|opus|wav)$/i.test(f.name);

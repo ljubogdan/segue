@@ -155,12 +155,30 @@ function DJCore() {
     return layout(t, true);
   }
 
+  // Which stretches the beat model hears: the middle, and if that isn't clear, around three quarters. 29.5 seconds is two
+  // helpings for the model; 30 would already be three.
+  const LISTEN = 29.5, windows = (dur) => { const end = Math.max(0, dur - LISTEN), mid = end / 2, late = Math.min(end, dur * 0.75 - LISTEN / 2); return late - mid > 5 ? [mid, late] : [mid]; };
+  // Settles the grid from one or two stretches the beat model heard. One clear answer is enough. Otherwise the second stretch
+  // decides, and when the two don't tell the same story the grid is marked `shaky`, so nothing is beat-matched on it.
+  const clear = (t) => !!t.net && t.sure >= 0.85 && t.meter > 0;
+  function settle(t, [first, second]) {
+    const one = adopt({ ...t }, first); if (clear(one) || !second) return one;
+    const two = adopt({ ...t }, second), best = clear(two) || !one.net ? two : one;
+    best.shaky = one.net && two.net ? !sameGrid(one, two) : !clear(best); return best;
+  }
+  // Same beat, same bar? Half or double tempo is still the same beat.
+  function sameGrid(a, b) {
+    const r = [1, 2, 0.5].find((k) => Math.abs(b.bpm / a.bpm / k - 1) < 0.02); if (!r || (a.meter && b.meter && a.meter !== b.meter)) return false;
+    const P = 60 / Math.max(a.bpm, b.bpm), one = (t, s) => { const bar = 240 / t.bpm, d = t.anchor + t.down * 60 / t.bpm; return d + Math.round((s - d) / bar) * bar; }, apart = (x, step) => Math.abs(x - Math.round(x / step) * step), mid = a.duration / 2, gap = one(a, mid) - one(b, mid);
+    return apart(gap, P) < 0.07 && (a.meter === 3 || apart(gap, 240 / Math.max(a.bpm, b.bpm)) < 0.1);
+  }
+
   // Beat grid corrections made by hand. They switch off the local drift correction.
   function scaleGrid(t, k) { const at = t.anchor + t.down * 60 / t.bpm; t.bpm *= k; return setDown(t, at); }
   function shiftGrid(t, sec) { return setDown(t, t.anchor + t.down * 60 / t.bpm + sec); }
   function setDown(t, pos) {
     const P = 60 / t.bpm, i = Math.floor(pos / P);
-    t.anchor = pos - i * P; t.down = i % 4; t.manual = true;
+    t.anchor = pos - i * P; t.down = i % 4; t.manual = true; t.shaky = false;
     return layout(t, true);
   }
   function setTempo(t, bpm, pos) { t.bpm = refine(t, bpm, bpm * 0.015); t.confidence = Math.max(t.confidence, 3); return setDown(t, pos); }
@@ -300,6 +318,8 @@ function DJCore() {
   }
 
   const steady = (t) => t.bpm > 0 && t.confidence > 2;
+  // May two tracks be beat-matched? Not on a grid nobody is sure of, and a waltz only with a waltz.
+  const mates = (a, b) => steady(a) && steady(b) && !a.shaky && !b.shaky && (a.meter === 3) === (b.meter === 3);
 
   // Does the beat wander off the grid? Most tracks are made to a click and don't, and there the grid
   // is more exact than anything measured in a breakdown.
@@ -351,7 +371,7 @@ function DJCore() {
   function planMix({ a, aPos, aRate, b, now, from = aPos, beats = 32, phrase = false, style, lock = false }) {
     const min = Math.max(from, aPos + 0.25 * aRate), over = a.out > min ? a.out + 0.1 : a.duration, left = (p) => (over - p) / aRate;
     const beat = steady(a) ? 60 / (a.bpm * aRate) : 0.5;
-    const rate = steady(a) && steady(b) ? matchRate(a.bpm * aRate, b) : 0;
+    const rate = mates(a, b) ? matchRate(a.bpm * aRate, b) : 0;
     const synced = rate > 0 && Math.abs(rate - 1) <= 0.08;
     const kind = !synced ? 'echo' : style ?? (keyClash(a.key, lock ? 1 : aRate, b.key, lock ? 1 : rate) <= 1.5 ? 'blend' : 'filter');
     const count = kind === 'blend' ? beats : kind === 'filter' ? Math.min(16, beats) : 4;
@@ -417,7 +437,7 @@ function DJCore() {
     const cost = (t) => {
       const e = Math.abs((t.level ?? 5) - want) * 0.25;
       if (!current?.info) return e;
-      const ok = steady(t.info) && steady(current.info), r = ok ? matchRate(current.info.bpm * rate, t.info) : 1;
+      const ok = mates(t.info, current.info), r = ok ? matchRate(current.info.bpm * rate, t.info) : 1;
       const off = ok ? Math.abs(r - 1) : 0.15;
       return e + off * 20 + (off > 0.08 ? 1.5 : 0) + Math.min(3, lock ? tune(current.info.key, t.info.key).clash + Math.abs(tune(current.info.key, t.info.key).shift) * 0.4 : keyClash(current.info.key, rate, t.info.key, r)) * 0.35;
     };
@@ -463,6 +483,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, analyze, adopt, layout, entry, loudAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, steady, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, LISTEN, windows, analyze, adopt, clear, settle, layout, entry, loudAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, steady, mates, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

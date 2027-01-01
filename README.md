@@ -69,14 +69,14 @@ Shift-click a hot cue to clear it. Double-click a knob or fader to reset it.
 
 - Segue plays local, DRM-free files your browser can decode: MP3, FLAC, M4A (AAC and Apple Lossless), OGG, Opus and WAV. Copy-protected files, such as old iTunes purchases or streaming downloads, don't work. It does not work with streaming services. Spotify, for one, [doesn't allow apps to mix its tracks](https://developer.spotify.com/policy).
 - Automix changes tempo by up to 8%. Beyond that it echoes out instead.
-- Beat detection can land on the wrong beat, most often in half-time trap. The Grid pads fix that.
+- Beat detection can land on the wrong beat, most often in half-time trap. The Grid pads fix that, and the listening models make it rarer.
 - Beat detection assumes a steady tempo. Live recordings and tracks that change tempo may be mixed without beat matching.
 - Tracks over 45 minutes don't fit on a deck.
 - Recordings are WebM files with Opus audio.
 
 ## Development
 
-Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, `alac.js` the Apple Lossless decoder, `ear.js` hears the chords and the singing, `brain.js` makes the DJ's decisions, `band.js` the added instruments, `voice.js` the voice extraction, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
+Plain JavaScript and Web Audio, no dependencies. `core.js` holds the analysis and mix planning, `player.js` the time-stretching audio engine, `media.js` tags and storage, `alac.js` the Apple Lossless decoder, `ear.js` hears the chords and the singing, `brain.js` makes the DJ's decisions, `band.js` the added instruments, `voice.js` the voice extraction, `listen.js`, `beatnet.js` and `voicenet.js` the optional listening models, and `app.js` the decks, Automix and interface. Tests need Node 20 or later:
 
 ```bash
 npm test
@@ -85,6 +85,17 @@ npm test
 `node tools/audit.cjs library.json` plays hundreds of transitions on paper and counts holes, jumps and vocal clashes.
 
 `npm run test:browser` tries to break the whole app in headless Chrome: random commands, damaged files, lost storage, a missing sound card and long Automix sets. Use `SEED` and `TIME` to vary the random runs.
+
+### Listening models
+
+Two small neural networks can go over the library a second time: one finds the tempo and the first beat of the bar more reliably, the other hears where somebody sings. Segue works without them. They run only when the page comes from a web server, and your music still never leaves the computer:
+
+```bash
+tools/get-models.sh all        # into net/: Beat This! (MIT), Spleeter (MIT) and ONNX Runtime Web (MIT)
+python3 -m http.server         # then open http://localhost:8000
+```
+
+The switches are in *DJ settings*. `node tools/bench.mjs ../segue-songs --net` measures the result on free test songs, which `tools/get-songs.sh` fetches.
 
 ## License
 

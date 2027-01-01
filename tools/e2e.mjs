@@ -5,6 +5,7 @@
 //   SEED=7 TIME=60 node tools/e2e.mjs fuzz
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,13 @@ import { pathToFileURL } from 'node:url';
 const ROOT = path.join(import.meta.dirname, '..'), BOOK = createRequire(import.meta.url)('../moves.js'), only = process.argv[2] ?? '', SEED = +(process.env.SEED ?? 1), SECONDS = +(process.env.TIME ?? 25);
 const CHROME = process.env.CHROME ?? ['google-chrome', 'chromium', 'chromium-browser'].find((c) => process.env.PATH.split(':').some((p) => fs.existsSync(path.join(p, c))));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A plain web server for the app, and for the test songs under /songs/.
+const serve = () => new Promise((ok) => { const kind = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm' }, s = http.createServer((q, r) => {
+  const p = decodeURIComponent(new URL(q.url, 'http://x').pathname), [base, rel] = p.startsWith('/songs/') ? [SONGS, p.slice(7)] : [ROOT, p === '/' ? 'index.html' : p.slice(1)], f = path.join(base, rel);
+  if (!f.startsWith(path.resolve(base)) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': kind[f.split('.').pop()] ?? 'application/octet-stream', 'content-length': fs.statSync(f).size }); q.method === 'HEAD' ? r.end() : fs.createReadStream(f).pipe(r);
+}).listen(0, '127.0.0.1', () => { s.unref(); ok(`http://127.0.0.1:${s.address().port}/`); }); });
 
 // Runs in the page before each check.
 const HELPERS = `
@@ -27,6 +35,7 @@ const HELPERS = `
   // Where the audio engine really is, against where the page thinks it is.
   window.truth = (d) => new Promise((r) => { const voice = d.voice, old = d.node.port.onmessage; d.node.port.onmessage = (e) => { if (e.data.frame === undefined) return old(e); d.node.port.onmessage = old; window.lastTruth = { ...e.data, voice, now: ctx.currentTime }; const sr = ctx.sampleRate, l = d.loop; let p = e.data.pos / sr; if (l && p > l.to) p = l.from + (p - l.from) % (l.to - l.from); p = Math.min(p, d.buffer?.duration ?? p); r(voice !== d.voice || e.data.frame / sr < d.anchors[0].t ? 0 : Math.abs(p - d.at(e.data.frame / sr))); }; d.node.port.postMessage({ ask: 1 }); });
   window.rss = () => new Promise((r) => { window.rssReply = r; askRss(''); });
+  window.weigh = () => new Promise((r) => { window.rssReply = (all, cpu, mb) => r({ mb, cpu }); askRss(''); });
   const fixtures = ${JSON.stringify(Object.fromEntries(['click-aac', 'click-lossless', 'stereo24'].map((n) => [n, fs.readFileSync(path.join(ROOT, 'test/fixtures', n + '.m4a')).toString('base64')])))};
   window.fixture = (n, as = n + '.m4a', change = (b) => b) => new File([change(Uint8Array.from(atob(fixtures[n]), (c) => c.charCodeAt(0)))], as, { type: 'audio/mp4' });
   window.wav = (name, { rate = 44100, ch = 1, bits = 16, sec = 1, f = (t) => 0.5 * Math.sin(2764 * t) } = {}) => { const n = Math.round(rate * sec), by = bits / 8, b = new DataView(new ArrayBuffer(44 + n * ch * by)), w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0))); w(0, 'RIFF'); b.setUint32(4, 36 + n * ch * by, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, bits === 32 ? 3 : 1, true); b.setUint16(22, ch, true); b.setUint32(24, rate, true); b.setUint32(28, rate * ch * by, true); b.setUint16(32, ch * by, true); b.setUint16(34, bits, true); w(36, 'data'); b.setUint32(40, n * ch * by, true);
@@ -35,7 +44,39 @@ const HELPERS = `
   window.click4 = (bpm) => (t) => { const x = t % (60 / bpm); return 0.7 * Math.sin(345 * x) * Math.exp(-x * 14); };
 `;
 
+// Some checks need a web server, the files in net/ and the test songs (tools/get-models.sh all, tools/get-songs.sh ../segue-songs).
+// They are left out, and said so, when those are missing.
+const SONGS = process.env.SONGS ?? path.join(ROOT, '../segue-songs'), FIVE = ['hedgewars_hw/share/hedgewars/Data/Music/pirate.ogg', 'rankedplay_bgm.ogg', 'ice_music.ogg', 'Jameson-Hangin.mp3', 'tropicalbreeze.ogg'];
+const TRUTH = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/bench-truth.json'))), five = FIVE.map((n) => TRUTH.find(([f]) => f.endsWith(path.basename(n)))).filter((r) => r && fs.existsSync(path.join(SONGS, r[0])));
+const ONLINE = { beat: fs.existsSync(path.join(ROOT, 'net/beat_this_small.onnx')) && five.length === 5, voice: fs.existsSync(path.join(ROOT, 'net/vocals.fp16.onnx')) && five.length === 5 };
+// How heavy Segue is. These run alone, because they count the whole browser. Nothing here needs a fast computer, only a quiet one.
+// The first Segue takes 31% of a core and 460 MB with these uncompressed songs; 40% and 80 MB more is the limit.
+const WEIGHT = `
+    const load = async (i, d) => { await loadTo(d, tracks[i]); d.play(undefined, 20); }, gaps = async () => { let n = 0; for (const d of decks) { await truth(d); n += (lastTruth.repeats ?? 0) + (lastTruth.skips ?? 0); } return n; };
+    const over = async (f) => { const g0 = await gaps(), a = await weigh(), t0 = performance.now(); let top = a.mb; while (!(await f((performance.now() - t0) / 1000))) { await sleep(250); top = Math.max(top, (await weigh()).mb); } const b = await weigh(), sec = (performance.now() - t0) / 1000; return { cpu: Math.round(100 * (b.cpu - a.cpu) / sec), mb: top, gaps: await gaps() - g0, sec: Math.round(sec) }; }, tell = (n, r) => n + ' ' + r.cpu + '% of a core, ' + r.mb + ' MB, ' + r.gaps + ' gaps in ' + r.sec + ' s';
+    addFiles([0, 1].map((i) => wav('Deck ' + i + '.wav', { ch: 2, sec: 240, f: song(124, i) }))); await until(() => tracks.length === 2 && tracks.every((t) => t.info) && !scanning, 40000);`;
+const NET_CHECKS = {
+  'weight with the beat model': ['beat', WEIGHT + `
+    await until(() => !listening); await load(0, A); await load(1, B); setX(0.5); await sleep(3000); const base = await over((s) => s > 8); const songs = ${JSON.stringify(five)}; const files = []; for (const [f] of songs.slice(0, 3)) files.push(new File([await (await fetch('/songs/' + f)).arrayBuffer()], f.split('/').pop())); addFiles(files); await until(() => listening, 30000);
+    const t0 = performance.now(), busy = await over(() => !listening && !scanning), each = (performance.now() - t0) / 3000; await sleep(10000); const after = await over((s) => s > 3); check(!base.gaps && !busy.gaps, 'gaps: ' + base.gaps + ', ' + busy.gaps); check(each < 9, 'the beat pass took ' + each + ' s a song'); check(after.mb < base.mb + 100, 'memory stays at ' + after.mb + ' MB after ' + base.mb); return tell('alone', base) + '; ' + tell('listening', busy) + ', ' + each.toFixed(1) + ' s a song; ' + after.mb + ' MB ten seconds later';`],
+  'weight with the singing model': ['voice', WEIGHT + `
+    if (!listening) await sleep(300); $('hearbeat').checked && $('hearbeat').click(); await until(() => !listening); await load(0, A); await load(1, B); setX(0.5); await sleep(2000); const base = await over((s) => s > 5); const f = ${JSON.stringify(five[3]?.[0])}; addFiles([new File([await (await fetch('/songs/' + f)).arrayBuffer()], 'a.mp3')]); await until(() => tracks[2]?.info && !scanning, 20000); $('hearvoice').click(); await until(() => listening);
+    const busy = await over(() => !listening); check(tracks[2].info.voice, 'nothing heard'); await sleep(10000); const after = await over((s) => s > 3); check(!base.gaps && !busy.gaps, 'gaps: ' + base.gaps + ', ' + busy.gaps); check(after.mb < base.mb + 100, 'memory stays at ' + after.mb + ' MB after ' + base.mb); return tell('alone', base) + '; ' + tell('listening', busy) + ' for ' + Math.round(tracks[2].info.duration) + ' s of music; ' + after.mb + ' MB ten seconds later';`],
+  'listening closely': ['beat', `
+    const five = ${JSON.stringify(five)}; await until(() => have.beat !== undefined); check(have.beat && !$('hearbeat').parentElement.hidden && $('hearbeat').checked, 'the beat model is off'); check(!$('hearvoice').checked, 'the singing model is on by itself');
+    const files = []; for (const [f] of five) files.push(new File([await (await fetch('/songs/' + f)).arrayBuffer()], f.split('/').pop())); const seen = new Set(), t0 = performance.now(); addFiles(files);
+    await until(() => { seen.add($('progress').textContent.replace(/\\d+.*/, 'N')); return tracks.length === 5 && tracks.every((t) => t.info); }, 60000); const quick = (performance.now() - t0) / 1000; await until(() => { seen.add($('progress').textContent.replace(/\\d+.*/, 'N')); return tracks.every((t) => t.info?.heard) && !listening; }, 90000);
+    check(seen.has('Listening closely, N'), 'no progress shown: ' + [...seen]); check(!$('progress').textContent && !ear, 'the model is still there'); const out = [];
+    tracks.forEach((t, i) => { const [f, bpm, bar, first] = five[i], x = t.info, k = [1, 2, 0.5].find((z) => Math.abs(bpm / x.bpm / z - 1) < 0.005), one = x.anchor + x.down * 60 / x.bpm, len = 60 / bpm * bar, mine = 240 / x.bpm, step = Math.min(len, mine), s = 60, at = one + Math.round((s - one) / mine) * mine, off = Math.abs(at - first - Math.round((at - first) / step) * step); check(x.heard === 'yes' && x.net, f + ' was not heard: ' + x.heard); check(k, f + ': ' + x.bpm + ' not ' + bpm); check(off < 0.07, f + ': beat one is off by ' + off); check(t.stored && !x.full && x.ear?.chord.length > 50, f + ' was not put away'); out.push((1000 * off).toFixed(0)); });
+    const was = tracks.map((t) => t.info.bpm); for (const t of [...tracks]) tracks.splice(0, 1); await restore(); check(tracks.length === 5 && was.every((b) => tracks.some((t) => t.info?.bpm === b && t.info.heard === 'yes')), 'lost after a reload'); return 'beat one within ' + out.join(', ') + ' ms, quick pass ' + quick.toFixed(0) + ' s';`],
+  'hearing the singing': ['voice', `
+    await until(() => have.voice !== undefined); check(have.voice, 'no singing model'); $('hearbeat').click(); const f = ${JSON.stringify(five[3]?.[0])}; addFiles([new File([await (await fetch('/songs/' + f)).arrayBuffer()], 'a.mp3')]); await until(() => tracks[0]?.info, 30000); await sleep(300); check(!tracks[0].info.voice && !listening, 'listened without being asked');
+    $('hearvoice').click(); await until(() => listening, 2000); $('hearvoice').click(); await until(() => !listening, 3000); check(!ear, 'still running after switching off'); $('hearvoice').click(); const t0 = performance.now(); await until(() => tracks[0].info.voice && !listening, 95000); const v = tracks[0].info.voice; check(v.length === tracks[0].info.ear.chord.length && v.every((x) => x >= 0 && x <= 100), 'odd numbers'); check(settings['hear-voice'] === true, 'the choice was not kept'); return Math.round((performance.now() - t0) / 1000) + ' s for ' + Math.round(tracks[0].info.duration) + ' s of music, sung ' + Math.round(100 * v.filter((x) => x > 50).length / v.length) + '%';`],
+};
 const CHECKS = {
+  'weight of two decks': WEIGHT + `
+    await load(0, A); await load(1, B); setX(0.5); A.setLoop(32); B.setLoop(32); await sleep(3000); const r = await over((s) => s > ${SECONDS}); check(!r.gaps, 'gaps: ' + r.gaps); check(r.cpu <= 40 && r.mb <= 540, 'too heavy: ' + tell('', r)); return tell('playing', r);`,
+
   // Thousands of random commands. After each one the state must make sense; at the end Automix must still play.
   ...Object.fromEntries([0, 1, 2, 3].map((k) => [`fuzz ${k + 1}`, `
     addFiles([118, 121, 124, 127, 90, 0].map((b, i) => wav('Artist ' + i + ' - Track ' + i + '.wav', { rate: 22050, sec: [50, 44, 61, 38, 47, 30][i], f: b ? song(b, i) : (t) => 0.2 * Math.sin(1500 * t) * Math.sin(t) }))); await until(() => tracks.length === 6 && tracks.every((t) => t.info)); let seed = ${SEED * 1000 + k * 77 + 5}; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pick = (a) => a[Math.floor(rnd() * a.length)], trail = [];
@@ -170,16 +211,18 @@ try {
   const portFile = path.join(dir, 'DevToolsActivePort');
   for (let i = 0; i < 100 && !fs.existsSync(portFile); i++) await sleep(100);
   await sleep(100);
-  const base = `http://127.0.0.1:${fs.readFileSync(portFile, 'utf8').split('\n')[0]}`, url = pathToFileURL(path.join(ROOT, 'index.html'));
+  const base = `http://127.0.0.1:${fs.readFileSync(portFile, 'utf8').split('\n')[0]}`, url = pathToFileURL(path.join(ROOT, 'index.html')), web = await serve();
   const ws = new WebSocket((await (await fetch(`${base}/json/version`)).json()).webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
   let id = 0; const wait = new Map(), thrown = {};
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); wait.get(d.id)?.(d.result ?? d); if (d.method === 'Runtime.exceptionThrown') (thrown[d.sessionId] ??= []).push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text); if (d.method === 'Runtime.bindingCalled') cmd('Runtime.evaluate', { expression: `rssReply(${rss()})` }, d.sessionId); };
-  // Resident memory of all our Chrome processes, in MB (Linux only).
-  const rss = () => { try { let kb = 0; for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p)) { try { if (fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(dir)) kb += +/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${p}/status`, 'utf8'))?.[1] || 0; } catch { /* it just exited */ } } return Math.round(kb / 1024); } catch { return 0; } };
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); wait.get(d.id)?.(d.result ?? d); if (d.method === 'Runtime.exceptionThrown') (thrown[d.sessionId] ??= []).push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text); if (d.method === 'Runtime.bindingCalled') cmd('Runtime.evaluate', { expression: `rssReply(${rss()}, ${cpu()}, ${rss(true)})` }, d.sessionId); };
+  // Memory of all our Chrome processes, in MB, with what they share counted once (Linux only). `tab`: only the heaviest tab, which is Segue with its workers.
+  const rss = (tab) => { try { let kb = 0; for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p)) { try { if (fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(dir)) { const v = +/^Pss:\s+(\d+)/m.exec(fs.readFileSync(`/proc/${p}/smaps_rollup`, 'utf8'))?.[1] || 0; kb = tab ? Math.max(kb, /type=renderer/.test(fs.readFileSync(`/proc/${p}/cmdline`, 'utf8')) ? v : 0) : kb + v; } } catch { /* it just exited */ } } return Math.round(kb / 1024); } catch { return 0; } };
+  // Processor time they have used, in seconds.
+  const cpu = () => { let ticks = 0; try { for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p)) { try { if (fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(dir)) { const f = fs.readFileSync(`/proc/${p}/stat`, 'utf8').split(') ')[1].split(' '); ticks += +f[11] + +f[12]; } } catch { /* it just exited */ } } } catch { /* not Linux */ } return ticks / 100; };
   const cmd = (method, params = {}, sessionId) => new Promise((r) => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params, sessionId })); });
-  const run = async ([name, body]) => {
+  const run = async ([name, body, online]) => {
     // Every check gets its own profile, so stored libraries don't leak between them.
-    const { browserContextId } = await cmd('Target.createBrowserContext'), { targetId } = await cmd('Target.createTarget', { url: String(url), browserContextId }), { sessionId } = await cmd('Target.attachToTarget', { targetId, flatten: true });
+    const { browserContextId } = await cmd('Target.createBrowserContext'), { targetId } = await cmd('Target.createTarget', { url: online ? web : String(url), browserContextId }), { sessionId } = await cmd('Target.attachToTarget', { targetId, flatten: true });
     await cmd('Runtime.enable', {}, sessionId); await cmd('Runtime.addBinding', { name: 'askRss' }, sessionId); await cmd('Emulation.setDeviceMetricsOverride', { width: 1440, height: 860, deviceScaleFactor: 1, mobile: false }, sessionId); await sleep(700);
     const t0 = Date.now(), r = await Promise.race([cmd('Runtime.evaluate', { expression: `(async () => { ${HELPERS} return await (async () => { ${body} })(); })()`, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId), sleep((SECONDS + 75) * 1000).then(() => ({ exceptionDetails: { text: 'check hung' } }))]);
     const bad = r.exceptionDetails ? (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text).split('\n')[0] : thrown[sessionId]?.[0]?.split('\n').slice(0, 3).join(' ');
@@ -187,7 +230,10 @@ try {
     console.log(`${bad ? 'FAIL' : 'ok  '} ${name} (${((Date.now() - t0) / 1000).toFixed(0)}s): ${bad ?? r.result.value}`);
     await cmd('Target.disposeBrowserContext', { browserContextId });
   };
-  const jobs = Object.entries(CHECKS).filter(([n]) => (only[0] === '-' ? !only.slice(1).split(',').some((x) => n.includes(x)) : only.split(',').some((x) => n.includes(x))));
+  const extra = Object.entries(NET_CHECKS).map(([n, [needs, body]]) => [n, body, needs]), missing = extra.filter(([, , needs]) => !ONLINE[needs]);
+  const jobs = [...extra.filter(([, , needs]) => ONLINE[needs]), ...Object.entries(CHECKS)].filter(([n]) => (only[0] === '-' ? !only.slice(1).split(',').some((x) => n.includes(x)) : only.split(',').some((x) => n.includes(x))));
+  for (const j of jobs.filter(([n]) => n.startsWith('weight'))) await run(jobs.splice(jobs.indexOf(j), 1)[0]);
   await Promise.all(Array.from({ length: Math.min(+(process.env.LANES ?? 6), os.cpus().length - 1) }, async () => { while (jobs.length) await run(jobs.shift()); }));
+  for (const [n] of missing) console.log(`skip ${n}: needs the models and the test songs`);
 } finally { chrome.kill(); await sleep(400); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
 process.exit(failed ? 1 : 0);

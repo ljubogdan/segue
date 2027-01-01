@@ -50,7 +50,7 @@ function SegueBrain(C, M, Ear) {
     for (let k = 0; k < n; k++) {
       let keep = 1, x = both(k, 1); while (x.v < goal && keep > 0) x = both(k, (keep = Math.max(0, keep - 0.2)));
       need.push(keep); thin.push(x.v < 0.8 * goal ? 1 : 0);
-      const la = Ear?.leadAt(a.ear, A(k), beat) ?? 0, lb = Ear?.leadAt(b.ear, B(k), beat) ?? 0;
+      const la = Ear?.sungAt(a, A(k), beat) ?? 0, lb = Ear?.sungAt(b, B(k), beat) ?? 0;
       give.push(plan.kind !== 'chop' && la > 0.5 && lb > 0.5 && x.h.from.mid > -0.35 && x.h.to.mid > -0.35 && x.h.x > 0.08 && x.h.x < 0.92 ? 1 : 0);
     }
     // Hands move a little before they have to, and never jerk.
@@ -81,7 +81,7 @@ function SegueBrain(C, M, Ear) {
       const sec = (p.at - entered) / aRate, before = a.parts[i - 1];
       if (!before || sec < 40 || p.at > last + 0.1) return;
       const fall = before.power - p.power, peak = a.parts.some((q) => q.at >= entered - 1 && q.at < p.at && q.power > 0.9);
-      const score = (fall > 0 ? 2.2 : 3.4) * fall + (peak ? 0.4 : 0) + (before.power < 0.6 ? -0.5 : 0) + (i % 2 === 0 ? 0.2 : 0) - (a.ear ? 0.5 * Ear.leadAt(a.ear, p.at, 8 * beatOf(a)) : 0) - 1.5 * ((sec - ideal) / ideal) ** 2;
+      const score = (fall > 0 ? 2.2 : 3.4) * fall + (peak ? 0.4 : 0) + (before.power < 0.6 ? -0.5 : 0) + (i % 2 === 0 ? 0.2 : 0) - (a.ear ? 0.5 * Ear.sungAt(a, p.at, 8 * beatOf(a)) : 0) - 1.5 * ((sec - ideal) / ideal) ** 2;
       if (!best || score > best.score) best = { at: p.at, score, exact: true, why: fall > 0.12 ? 'the energy drops there' : 'it has had its moment' };
     });
     return best && best.at <= last + 0.1 ? best : { at: Math.min(last, Math.max(entered + 40 * aRate, Math.min(last, entered + 170 * aRate))), why: 'the track is ending' };
@@ -96,7 +96,7 @@ function SegueBrain(C, M, Ear) {
   // What to do next. `chance` holds a few random numbers, so the same question always gets the same answer.
   function nextMove({ a, b, entered, aRate = 1, lock = true, levelA = 5, levelB = 5, energy = 5, style = 'club', recent = [], maxPlay = null, beats = null, chance = [0.5, 0.5, 0.5], now = false, wish = null, band: level = 'auto', lately = [] }) {
     const out = leave(a, { entered, aRate, level: levelA, energy, wiggle: chance[0] * 2 - 1, maxPlay, beats: beats ?? 32 });
-    const both = C.steady(a) && C.steady(b), rate = both ? C.matchRate(a.bpm * aRate, b) : 1, synced = both && Math.abs(rate - 1) <= 0.08;
+    const both = C.mates(a, b), rate = both ? C.matchRate(a.bpm * aRate, b) : 1, synced = both && Math.abs(rate - 1) <= 0.08;
     const fit = lock && both ? C.tune(a.key, b.key) : { shift: 0, clash: C.keyClash(a.key, aRate, b.key, rate) }, clash = fit.clash, real = both && lift(b, b.drop) > 0.12;
     const drop = synced && !now ? doubleDrop(a, b, { entered, aRate, rate, clash }) : null, wild = style === 'wild' ? 1 : 0, tidy = style === 'clean';
     // The classics first, then everything in the book that suits this pair, this energy and this style.
@@ -112,7 +112,7 @@ function SegueBrain(C, M, Ear) {
       options[k] = r.w + (off ? -0.35 * off : 0.25) + (r.type === 'cut' ? (synced ? -0.2 : 0.3) : 0) + (rough && (r.type === 'cut' || !r.soft) ? 0.35 : 0);
     }
     // Two singers need a mix that keeps them apart, and a cut needs a reason: an ending here and a strong start there.
-    const P = both ? beatOf(a) : 0.5, sing = both && a.ear && b.ear ? Math.min(Ear.leadAt(a.ear, out.at, 24 * P), Ear.leadAt(b.ear, Math.max(0, b.drop - 24 * beatOf(b)), 24 * beatOf(b))) : 0;
+    const P = both ? beatOf(a) : 0.5, sing = both && a.ear && b.ear ? Math.min(Ear.sungAt(a, out.at, 24 * P), Ear.sungAt(b, Math.max(0, b.drop - 24 * beatOf(b)), 24 * beatOf(b))) : 0;
     const strong = !b.full?.length || C.loudAt(b, landing(b), 6) > 0.65, reason = strong && (out.exact || now || maxPlay !== null);
     for (const k in options) {
       if (sing > 0.5) options[k] += ['trade', 'voicefirst', 'handoff', 'bass', 'hook', 'filter'].includes(k) ? 0.4 : ['longride', 'blend', 'lift', 'flange', 'gatein', 'double', 'pump'].includes(k) ? -0.5 : 0;
@@ -150,13 +150,13 @@ function SegueBrain(C, M, Ear) {
   const TASTE = { tempo: 1, move: 1, sound: 1, entry: 1, exit: 1, voices: 1, step: 1, key: 1, weak: 1, groove: 1, energy: 1 };
   function judge({ a, b, aPos, now, m, p, apart = 0.5, off = 0 }, taste = TASTE) {
     const P = C.steady(a) ? beatOf(a) : 0.5, Pb = C.steady(b) ? beatOf(b) : 0.5, fade = p.synced && (CLASSIC[p.kind] || M[p.kind]?.type === 'fade'), end = p.when + p.dur;
-    const jump = C.steady(a) && C.steady(b) ? Math.abs(C.matchRate(a.bpm, b) - 1) : 0.1;
+    const jump = C.mates(a, b) ? Math.abs(C.matchRate(a.bpm, b) - 1) : 0.1;
     const A = (t) => aPos + (t - now), B = (t) => p.bPos + Math.max(0, t - p.bStart) * p.bRate;
     // Where the new song takes the front, against its own big moments.
     const front = fade && (M[p.kind]?.mid || p.kind === 'double') ? p.when + p.dur / 2 : Math.max(p.bStart, fade ? end : p.bStart), miss = Math.min(...[b.best, b.drop].filter(Number.isFinite).map((x) => Math.abs(B(front) - x) / Pb), 64);
     // Leaving just before the old song gets to its strongest part.
     const out = (a.parts ?? []).filter((x) => x.at > A(p.when) - 2 * P), here = out[0], soon = out.slice(1, 3), robbed = here && soon.some((x) => x.power > here.power + 0.15 && x.power > 0.9) ? 1 : 0;
-    let both = 0; if (fade && a.ear && b.ear) for (let k = 0; k < p.solo; k++) { const h = hands(p, (k + 0.5) / p.solo), t = p.when + k * P; if (h.from.mid > -0.3 && h.to.mid > -0.3 && h.x > 0.15 && h.x < 0.85 && Ear.leadAt(a.ear, A(t), P) > 0.5 && Ear.leadAt(b.ear, B(t), P) > 0.5) both += P; }
+    let both = 0; if (fade && a.ear && b.ear) for (let k = 0; k < p.solo; k++) { const h = hands(p, (k + 0.5) / p.solo), t = p.when + k * P; if (h.from.mid > -0.3 && h.to.mid > -0.3 && h.x > 0.15 && h.x < 0.85 && Ear.sungAt(a, A(t), P) > 0.5 && Ear.sungAt(b, B(t), P) > 0.5) both += P; }
     const before = C.loudAt(a, A(p.when) - 8 * P, 8 * P) || 0.5, after = C.loudAt(b, B(end), 8 * Pb) || 0.01, db = Math.abs(20 * Math.log10(after / before));
     const parts = {
       tempo: jump < 0.04 ? jump * 10 : jump < 0.08 ? 0.4 + (jump - 0.04) * 25 : Math.min(2.4, 1.4 + (jump - 0.08) * 15), move: jump < 0.08 && !p.synced ? 0.9 : 0, // no beat-match although it was possible
@@ -188,7 +188,7 @@ function SegueBrain(C, M, Ear) {
   // How much of the mix has two people singing at once, from 0 to 1.
   function duet(a, aPos, aRate, b, bPos, bRate, dur) {
     if (!a.ear || !b.ear) return 0; let n = 0;
-    for (let u = 0.12; u < 0.9; u += 0.04) if (Ear.leadAt(a.ear, aPos + u * dur * aRate, 1) > 0.5 && Ear.leadAt(b.ear, bPos + u * dur * bRate, 1) > 0.5) n++;
+    for (let u = 0.12; u < 0.9; u += 0.04) if (Ear.sungAt(a, aPos + u * dur * aRate, 1) > 0.5 && Ear.sungAt(b, bPos + u * dur * bRate, 1) > 0.5) n++;
     return n / 20;
   }
   // Two quiet passages on top of each other leave a hole in the dance floor, and two singers fight. Then the new track
@@ -223,7 +223,7 @@ function SegueBrain(C, M, Ear) {
   }
   // Nobody gets cut off in the middle of a line, when a bar or two later there is a breath.
   function breath(a, pos) {
-    if (!a.ear) return pos; const P = beatOf(a), sung = (p) => Ear.leadAt(a.ear, p - P, 2 * P);
+    if (!a.ear) return pos; const P = beatOf(a), sung = (p) => Ear.sungAt(a, p - P, 2 * P);
     return [0, 4, -4, 8, -8].map((k) => ({ p: pos + k * P, v: sung(pos + k * P) + 0.05 * Math.abs(k) / 4 })).filter((x) => x.p < a.out - P || x.p <= pos).sort((x, y) => x.v - y.v)[0]?.p ?? pos;
   }
   function timing(m, { a, aPos, aRate, b, now, lock }) {
