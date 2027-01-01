@@ -24,3 +24,12 @@ test('choosing is repeatable and returns a complete draft', () => {
   const near = C.earshot(songs), a = songs[0].info, list = songs.slice(1).map((s) => ({ t: s.t, b: C.entry(s.info, 'best'), level: 5, apart: near(a, s.info) })), go = () => { let n = 4; return Brain.choose(list, { a, entered: a.in, aRate: 1, lock: true, levelA: 5, energy: 6, style: 'club', recent: [] }, { random: () => (n = (n * 48271) % 2147483647) / 2147483647 }); };
   const x = go(); assert.deepEqual(x, go()); assert.ok(x.chance.length === 3 && Number.isFinite(x.cost) && (M[x.kind] || ['blend', 'filter', 'echo', 'wash', 'double', 'loop', 'bridge'].includes(x.kind)));
 });
+test('genres: kin stay together, strangers cost something, and no tag means no verdict', () => {
+  for (const [a, b] of [['Deep House', 'Techno'], ['Hip-Hop/Rap', 'Trap'], ['Turbo Folk', 'Narodna'], ['R&B', 'Hip Hop'], ['Rock', ''], [undefined, 'Jazz'], ['Soundtrack', 'House'], ['Pop', 'Dance Pop']]) assert.equal(C.strangers(a, b), 0, a + ' / ' + b);
+  for (const [a, b] of [['House', 'Metal'], ['Jazz', 'Techno'], ['Narodna', 'Trap']]) assert.equal(C.strangers(a, b), 1, a + ' / ' + b);
+  const list = songs.map((s) => ({ info: s.info, level: 5, title: String(s.t) })), plain = C.pickNext(list, list[0], 1, [], 5, true, 'list'), moved = C.pickNext(list, list[0], 1, [], 5, true, 'list', (t) => (t === plain[0] ? 50 : 0)); assert.equal(moved.at(-1), plain[0], 'a clash sends a song to the back');
+});
+test('volume is what the ear hears: bass counts less than voices', () => {
+  const tone = (hz, g = 0.3) => C.analyze(Float32Array.from({ length: C.RATE * 12 }, (_, i) => g * Math.sin(2 * Math.PI * hz * i / C.RATE))), db = (a, b) => 20 * Math.log10(a.volume / b.volume);
+  assert.ok(Math.abs(db(tone(1000, 0.3), tone(1000, 0.15)) - 6.02) < 0.05); assert.ok(db(tone(1000), tone(40)) > 4); assert.ok(db(tone(3000), tone(1000)) > 2); assert.equal(C.analyze(new Float32Array(C.RATE * 12)).volume ?? 0, 0);
+});

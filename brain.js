@@ -147,8 +147,8 @@ function SegueBrain(C, M, Ear) {
   // ---------- the judge ----------
   // What a whole plan costs: this song, this way out, this way in, this move. The unit is log-odds of a listener liking the mix.
   // First values come from a published set of 224 votes (github.com/R0otDrigo/dj-auto, ESTADO.md); your own votes should replace them.
-  const TASTE = { tempo: 1, move: 1, sound: 1, entry: 1, exit: 1, voices: 1, step: 1, key: 1, weak: 1, groove: 1, energy: 1 };
-  function judge({ a, b, aPos, now, m, p, apart = 0.5, off = 0 }, taste = TASTE) {
+  const TASTE = { tempo: 1, move: 1, sound: 1, entry: 1, exit: 1, voices: 1, step: 1, key: 1, weak: 1, groove: 1, energy: 1, genre: 1 };
+  function judge({ a, b, aPos, now, m, p, apart = 0.5, off = 0, genre = 0 }, taste = TASTE) {
     const P = C.steady(a) ? beatOf(a) : 0.5, Pb = C.steady(b) ? beatOf(b) : 0.5, fade = p.synced && (CLASSIC[p.kind] || M[p.kind]?.type === 'fade'), end = p.when + p.dur;
     const jump = C.mates(a, b) ? Math.abs(C.matchRate(a.bpm, b) - 1) : 0.1;
     const A = (t) => aPos + (t - now), B = (t) => p.bPos + Math.max(0, t - p.bStart) * p.bRate;
@@ -157,11 +157,11 @@ function SegueBrain(C, M, Ear) {
     // Leaving just before the old song gets to its strongest part.
     const out = (a.parts ?? []).filter((x) => x.at > A(p.when) - 2 * P), here = out[0], soon = out.slice(1, 3), robbed = here && soon.some((x) => x.power > here.power + 0.15 && x.power > 0.9) ? 1 : 0;
     let both = 0; if (fade && a.ear && b.ear) for (let k = 0; k < p.solo; k++) { const h = hands(p, (k + 0.5) / p.solo), t = p.when + k * P; if (h.from.mid > -0.3 && h.to.mid > -0.3 && h.x > 0.15 && h.x < 0.85 && Ear.sungAt(a, A(t), P) > 0.5 && Ear.sungAt(b, B(t), P) > 0.5) both += P; }
-    const before = C.loudAt(a, A(p.when) - 8 * P, 8 * P) || 0.5, after = C.loudAt(b, B(end), 8 * Pb) || 0.01, db = Math.abs(20 * Math.log10(after / before));
+    const after = C.loudAt(b, B(end), 8 * Pb) || 0.01, db = Math.abs(20 * Math.log10((C.levelAt(b, B(end), 8 * Pb) || 0.01) / (C.levelAt(a, A(p.when) - 8 * P, 8 * P) || 0.5)));
     const parts = {
       tempo: jump < 0.04 ? jump * 10 : jump < 0.08 ? 0.4 + (jump - 0.04) * 25 : Math.min(2.4, 1.4 + (jump - 0.08) * 15), move: jump < 0.08 && !p.synced ? 0.9 : 0, // no beat-match although it was possible
       sound: Math.max(0, apart - 0.5) * 1.8, entry: Math.min(1.4, Math.max(0, miss - 2) / 14 * 1.4), exit: 0.7 * robbed, voices: Math.min(2, Math.max(0, both - 1) * 0.25),
-      step: Math.max(0, db - 3) * 0.35, key: fade ? 0.25 * Math.max(0, (m.clash ?? 0) - 1) + 0.15 * Math.abs(m.shift ?? 0) : 0, weak: Math.max(0, 0.7 - after) * 3, groove: fade ? 0.6 * Math.max(0, 0.6 - (p.fit ?? 0.6)) : 0, energy: 0.18 * off,
+      step: Math.max(0, db - 3) * 0.35, key: fade ? 0.25 * Math.max(0, (m.clash ?? 0) - 1) + 0.15 * Math.abs(m.shift ?? 0) : 0, weak: Math.max(0, 0.7 - after) * 3, groove: fade ? 0.6 * Math.max(0, 0.6 - (p.fit ?? 0.6)) : 0, energy: 0.18 * off, genre: 0.6 * genre, // liked 55% of the time within a genre, 40% across
     };
     return { cost: Object.keys(parts).reduce((s, k) => s + parts[k] * (taste[k] ?? 1), 0), parts };
   }
@@ -172,7 +172,7 @@ function SegueBrain(C, M, Ear) {
       const chance = [random(), random(), random()], m = nextMove({ ...base, b: s.b, levelB: s.level, chance }), aPos = m.leave - 2 * base.aRate;
       if (!(m.leave > 0)) continue;
       const p = planMove(m, { a: base.a, aPos, aRate: base.aRate, b: s.b, now: 0, lock: base.lock });
-      drafts.push({ song: s.t, chance, kind: p.kind, ...judge({ a: base.a, b: s.b, aPos, now: 0, m, p, apart: s.apart, off: Math.abs((s.level ?? 5) - base.energy) }, taste) });
+      drafts.push({ song: s.t, chance, kind: p.kind, ...judge({ a: base.a, b: s.b, aPos, now: 0, m, p, apart: s.apart, genre: s.genre, off: Math.abs((s.level ?? 5) - base.energy) }, taste) });
     }
     if (!drafts.length) return null;
     drafts.sort((x, y) => x.cost - y.cost); const w = drafts.map((d) => Math.exp((drafts[0].cost - d.cost) / heat)); let r = random() * w.reduce((s, x) => s + x, 0);

@@ -29,6 +29,11 @@ test('M4A', async () => {
   assert.deepEqual([t.title, t.artist], ['Noć', 'Ana']);
   assert.deepEqual(await art(t), JPG);
 });
+test('genre, as words or as an old number', () => {
+  const tag = (g) => { const d = bytes(3, new TextEncoder().encode(g)), body = bytes('TCON', syn(d.length), 0, 0, d, new Uint8Array(20)); return readTags(bytes('ID3', 4, 0, 0, syn(body.length), body).buffer).genre; };
+  assert.deepEqual(['Deep House', '(17)', '35', '(4)Disco', '(255)'].map(tag), ['Deep House', 'Rock', 'House', 'Disco', undefined]);
+  assert.equal(readTags(bytes('fLaC', 132, 0, 0, 30, l32(3), 'abc', l32(1), l32(10), 'GENRE=Folk', 0).buffer).genre, 'Folk');
+});
 test('damaged and untagged files are fine', () => {
   assert.deepEqual(readTags(new ArrayBuffer(0)), {});
   assert.deepEqual(readTags(bytes('ID3', 3, 0, 0, syn(5000), 'TIT2', u32(99999)).buffer), {});

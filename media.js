@@ -1,4 +1,5 @@
-// Reads artist, title and cover art out of audio files, and keeps the library between sessions.
+const ID3 = 'Blues,Classic Rock,Country,Dance,Disco,Funk,Grunge,Hip-Hop,Jazz,Metal,New Age,Oldies,Other,Pop,R&B,Rap,Reggae,Rock,Techno,Industrial,Alternative,Ska,Death Metal,Pranks,Soundtrack,Euro-Techno,Ambient,Trip-Hop,Vocal,Jazz Funk,Fusion,Trance,Classical,Instrumental,Acid,House,Game,Sound Clip,Gospel,Noise,Alternative Rock,Bass,Soul,Punk,Space,Meditative,Instrumental Pop,Instrumental Rock,Ethnic,Gothic,Darkwave,Techno Industrial,Electronic,Pop Folk,Eurodance,Dream,Southern Rock,Comedy,Cult,Gangsta Rap,Top 40,Christian Rap,Pop Funk,Jungle,Native American,Cabaret,New Wave,Psychedelic,Rave,Showtunes,Trailer,Lo-Fi,Tribal,Acid Punk,Acid Jazz,Polka,Retro,Musical,Rock & Roll,Hard Rock'.split(',');
+// Reads artist, title, genre and cover art out of audio files, and keeps the library between sessions.
 function readTags(buf) {
   const b = new Uint8Array(buf), v = new DataView(buf), out = {};
   const str = (a, n) => String.fromCharCode(...b.subarray(a, a + n));
@@ -9,14 +10,14 @@ function readTags(buf) {
     let n = v.getUint32(p, true); p += 4;
     while (n-- > 0) {
       const len = v.getUint32(p, true), s = new TextDecoder().decode(b.subarray(p + 4, p + 4 + Math.min(len, 2000))), eq = s.indexOf('='); p += 4 + len;
-      const k = s.slice(0, eq).toLowerCase(); if (['title', 'artist', 'album'].includes(k)) out[k] ??= s.slice(eq + 1).trim();
+      const k = s.slice(0, eq).toLowerCase(); if (['title', 'artist', 'album', 'genre'].includes(k)) out[k] ??= s.slice(eq + 1).trim();
     }
   };
   try {
     if (str(0, 3) === 'ID3') {
       const ver = b[3], safe = (p) => b[p] << 21 | b[p + 1] << 14 | b[p + 2] << 7 | b[p + 3], end = Math.min(b.length, 10 + safe(6)), old = ver === 2;
       let p = 10; if (b[5] & 0x40) p += ver === 4 ? safe(10) : 4 + v.getUint32(10);
-      const names = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TALB: 'album', TAL: 'album' };
+      const names = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TALB: 'album', TAL: 'album', TCON: 'genre', TCO: 'genre' };
       while (p + 10 < end && b[p]) {
         const id = str(p, old ? 3 : 4), size = old ? b[p + 3] << 16 | b[p + 4] << 8 | b[p + 5] : ver === 4 ? safe(p + 4) : v.getUint32(p + 4), a = p + (old ? 6 : 10), z = a + size;
         if (size <= 0 || z > end) break;
@@ -38,7 +39,7 @@ function readTags(buf) {
         p += len;
       }
     } else if (str(4, 4) === 'ftyp') {
-      const names = { '\xa9nam': 'title', '\xa9ART': 'artist', '\xa9alb': 'album' };
+      const names = { '\xa9nam': 'title', '\xa9ART': 'artist', '\xa9alb': 'album', '\xa9gen': 'genre' };
       const walk = (p, end) => { while (p + 8 <= end) {
         const size = v.getUint32(p), id = str(p + 4, 4), z = size ? p + size : end; if (size === 1) { p += Number(v.getBigUint64(p + 8)); continue; } if (z > end || z < p + 8) return;
         if (['moov', 'udta', 'ilst'].includes(id)) walk(p + 8, z); else if (id === 'meta') walk(p + 12, z);
@@ -53,7 +54,9 @@ function readTags(buf) {
       }
     }
   } catch { /* damaged tags: keep what was read */ }
-  for (const k of ['title', 'artist', 'album']) if (!out[k]) delete out[k];
+  // Old tags give the genre as a number, like (17) for rock.
+  const no = /^\(?(\d{1,3})\)?$/.exec(out.genre ?? ''); if (no) out.genre = ID3[no[1]] ?? ''; else if (out.genre) out.genre = out.genre.replace(/^(\(\d+\))+/, '');
+  for (const k of ['title', 'artist', 'album', 'genre']) if (!out[k]) delete out[k];
   return out;
 }
 

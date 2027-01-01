@@ -12,6 +12,7 @@ const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, 0.012);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const settings = (() => { try { return JSON.parse(localStorage.segue ?? '{}') ?? {}; } catch { return {}; } })();
 const remember = (k, v) => { settings[k] = v; try { localStorage.segue = JSON.stringify(settings); } catch { /* private window */ } };
+const evenly = (i) => clamp(0.22 / (i.volume || i.loud || 0.22), 0.3, 2.5); // the gain that makes every track equally loud to the ear
 const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 let dirty = false; // library redraw already scheduled
@@ -335,7 +336,7 @@ class Deck {
     this.node.port.postMessage({ load: ch }, ch.map((c) => c.buffer));
     this.shift = 0; this.aim = 0;
     this.buffer = { duration: buffer.duration }; this.cue = this.pos = this.entered = C.entry(track.info, enter()).drop;
-    this.trim.gain.value = clamp(0.2 / (track.info.loud || 0.2), 0.3, 2.5); // even out loudness between tracks
+    this.trim.gain.value = evenly(track.info); // even out loudness between tracks
     for (const k in CONTROLS) this.set(k, CONTROLS[k][3]);
     this.label();
     return true;
@@ -418,7 +419,7 @@ function setX(v) {
 const main = () => { const p = decks.filter((d) => d.playing && d.track); return p.length === 2 ? (xf < 0.5 ? A : B) : p[0] ?? null; };
 
 // ---------- library ----------
-const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 7;
+const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 8;
 const LONGEST = 45 * 60; // seconds; a decoded hour takes over a gigabyte
 const usable = (t) => t.info && !t.bad && t.info.duration <= LONGEST && (t.demo !== undefined || t.file || t.granted);
 async function fileOf(t) { return t.file ?? t.handle.getFile(); }
@@ -445,7 +446,7 @@ async function decode(track, rate, buf) {
 function persist(t, waves) {
   if (t.demo !== undefined || !tracks.includes(t)) return Promise.resolve(false);
   const info = { ...t.info }; for (const k of HEAVY) delete info[k];
-  const row = { id: t.id, title: t.title, artist: t.artist, album: t.album, art: t.art, cues: t.cues, root: t.root, info, version: VERSION };
+  const row = { id: t.id, title: t.title, artist: t.artist, album: t.album, genre: t.genre, art: t.art, cues: t.cues, root: t.root, info, version: VERSION };
   const put = Store.put('tracks', { ...row, handle: t.handle }).then((ok) => ok || Store.put('tracks', row));
   if (!waves) return put;
   return Promise.all([put, Store.put('waves', Object.fromEntries(HEAVY.map((k) => [k, t.info[k]])), t.id)]).then((r) => { t.stored = r.every(Boolean); return t.stored; });
@@ -748,10 +749,11 @@ async function prepare(d) {
 let ears = null, drafted = null;
 async function draft(cur, lock) {
   const a = cur.track?.info; if (!a?.full || !cur.playing) return null;
-  const songs = C.pickNext(partners(cur.track), cur.track, cur.rate, recent, wanted(), lock, 'list'); if (!songs || songs.length < 2) return null;
-  await Promise.all(songs.map((t) => hydrate(t).catch(() => null)));
   if (!ears || ears.size !== tracks.length) { ears = C.earshot(tracks); ears.size = tracks.length; }
-  const list = songs.filter((t) => t.info?.full).map((t) => ({ t, b: C.entry(t.info, enter()), level: t.level, apart: ears(a, t.info) }));
+  const clash = (t) => 1.8 * Math.max(0, ears(a, t.info) - 0.5) + 0.6 * C.strangers(cur.track.genre, t.genre); // as the judge counts them
+  const songs = C.pickNext(partners(cur.track), cur.track, cur.rate, recent, wanted(), lock, 'list', clash); if (!songs || songs.length < 2) return null;
+  await Promise.all(songs.map((t) => hydrate(t).catch(() => null)));
+  const list = songs.filter((t) => t.info?.full).map((t) => ({ t, b: C.entry(t.info, enter()), level: t.level, apart: ears(a, t.info), genre: C.strangers(cur.track.genre, t.genre) }));
   const best = Brain.choose(list, { a: tuned(cur), entered: cur.entered, aRate: cur.rate, lock, levelA: cur.track.level, energy: wanted(), style: $('style').value, band: $('band').value, maxPlay: maxPlay(), beats: beats(), recent: kinds, lately: players }, { taste: taste ?? undefined });
   for (const t of songs) if (t !== best?.song) release(t); // waveforms are big
   return best && { ...best, from: a };
@@ -800,7 +802,7 @@ function beginMix(from, to, soon) {
   band.stop(); from.ease = false; from.aim = 0;
   to.shift = m.shift ?? 0;
   // Ride the gain, so the new track comes out as loud as the old one goes in.
-  const even = clamp(0.2 / (own.loud || 0.2), 0.3, 2.5), ride = clamp(Math.sqrt((C.loudAt(a, aPos - 6) || 1) / (C.loudAt(own, p.bPos + p.dur * p.bRate) || 1)), 0.75, 1.3);
+  const even = evenly(own), ride = clamp(Math.sqrt((C.levelAt(a, aPos - 6) || 1) / (C.levelAt(own, p.bPos + p.dur * p.bRate) || 1)), 0.75, 1.3);
   to.trim.gain.cancelScheduledValues(now); to.trim.gain.setValueAtTime(even * ride, now); to.trim.gain.setTargetAtTime(even, p.when + p.dur + 4, 6);
   to.padsOff(); to.flat(); to.setRate(p.bRate);
   from.delay.delayTime.value = from.bpm ? 45 / from.bpm : 0.375;
@@ -808,7 +810,7 @@ function beginMix(from, to, soon) {
   to.play(p.bStart, p.bPos); to.entered = p.bPos;
   if (p.kind === 'echo' || MOVES[p.kind]?.type === 'cut') from.stopAt(p.bStart);
   for (const h of p.hand ?? []) from.hand(h.type, h.at, h.len, h.slice); // cut exactly on the drop
-  const far = ears?.(a, own) ?? 0.5, parts = Brain.judge({ a, b, aPos, now, m, p, apart: far, off: Math.abs((to.track.level ?? 5) - wanted()) }).parts;
+  const far = ears?.(a, own) ?? 0.5, parts = Brain.judge({ a, b, aPos, now, m, p, apart: far, genre: C.strangers(from.track.genre, to.track.genre), off: Math.abs((to.track.level ?? 5) - wanted()) }).parts;
   lastMix = null; showVote();
   kinds.push(p.kind); if (m.player) players.push(m.player);
   mix = { ...p, parts, planner: drafted === to.track ? 'judge' : 'simple', from, to, x0: from === A ? 0 : 1, free: new Set(), step: 0, volume: from.ui.c.volume.value };

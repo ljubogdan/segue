@@ -69,7 +69,7 @@ function DJCore() {
     out.drop = out.start; out.outro = out.end;
     out.energy = mean * fps * (0.5 + 0.5 * out.bpm / 125);
     out.key = findKey(x, sr);
-    out.turns = steady(out) ? turns(x, sr, out) : null; out.tone = tone(x, sr);
+    out.turns = steady(out) ? turns(x, sr, out) : null; out.tone = tone(x, sr); out.volume = volume(x, sr);
     pack(out);
     layout(out);
     return out;
@@ -236,6 +236,22 @@ function DJCore() {
     }
     return n ? [...Array.from(sum, (v) => v / n), ...Array.from(sq, (v, k) => Math.sqrt(Math.max(0, v / n - (sum[k] / n) ** 2)))].map((v) => +v.toFixed(3)) : null;
   }
+  // How loud a song is to the ear, as broadcasters measure it (ITU-R BS.1770): highs count more, deep bass hardly, and quiet
+  // passages not at all. `loud`, the plain strength of the signal, overrates songs with a lot of bass.
+  function volume(x, sr) {
+    const two = (f, Q, make) => { const K = Math.tan(Math.PI * f / sr), a0 = 1 + K / Q + K * K; return [...make(K, Q).map((b) => b / a0), 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0]; }, V = 1.58489, W = 1.258721;
+    const list = [two(1681.974, 0.7071752, (K, Q) => [V + W * K / Q + K * K, 2 * (K * K - V), V - W * K / Q + K * K]), two(38.13547, 0.5003270, () => [1, -2, 1])]; list[1][0] = list[1][2] = 1; list[1][1] = -2;
+    const [[a0, a1, a2, a3, a4], [, , , b3, b4]] = list, B = Math.round(0.4 * sr), H = B >> 2, sum = new Float64Array(Math.floor(x.length / H)); let p = 0, q = 0, r = 0, s = 0, u = 0, v = 0;
+    for (let i = 0; i < sum.length * H; i++) { const y = a0 * x[i] + a1 * p + a2 * q - a3 * r - a4 * s, z = y - 2 * r + s - b3 * u - b4 * v; q = p; p = x[i]; s = r; r = y; v = u; u = z; sum[(i / H) | 0] += z * z; }
+    const e = []; for (let k = 0; k + 4 <= sum.length; k++) { const m = (sum[k] + sum[k + 1] + sum[k + 2] + sum[k + 3]) / (4 * H); if (m > 1e-7) e.push(m); } if (!e.length) return 0;
+    const mean = (l) => l.reduce((a, b) => a + b, 0) / l.length, gate = mean(e) / 10; return Math.sqrt(mean(e.filter((m) => m > gate)));
+  }
+
+  // Do two songs come from different worlds, going by the genre in their tags? 1 if they do, 0 if they share one or nobody knows.
+  const VAGUE = /^(other|unknown|misc|music|soundtrack|game|musical|various|top|general|instrumental|vocal|the|and|new|old|world|best|free)$/, KIN = [['club', 'house techno trance dance edm electronic electronica electro eurodance rave dubstep garage breakbeat bass dnb jungle disco'], ['rap', 'hip hop hiphop trap drill rnb urban'], ['folk', 'narodna narodno novokomponovana starogradska balkan ethnic etno kolo trubači turbofolk'], ['rock', 'metal punk grunge'], ['soul', 'funk soul blues jazz swing']];
+  const worlds = (genre) => { const w = (genre ?? '').toLowerCase().replace(/r\s*&\s*b/g, 'rnb').split(/[^\p{L}]+/u).filter((x) => x.length > 1 && !VAGUE.test(x)); for (const [name, list] of KIN) if (list.split(' ').some((x) => w.includes(x))) w.push(name); return w; };
+  function strangers(a, b) { const x = worlds(a), y = worlds(b); return x.length && y.length && !x.some((g) => y.includes(g)) ? 1 : 0; }
+
   // How different two songs of this library sound: 0 twins, 0.5 an average pair, 1 opposites. Build it again when the library changes.
   function earshot(tracks) {
     const list = tracks.filter((t) => t.info?.tone), D = list[0]?.info.tone.length ?? 0, mid = new Float64Array(D), dev = new Float64Array(D);
@@ -418,6 +434,8 @@ function DJCore() {
     let s = 0, n = 0; for (let i = Math.max(0, Math.round(pos * t.fps)); i < Math.min(t.full.length, (pos + sec) * t.fps); i++) { s += t.full[i] ** 2; n++; }
     return n ? Math.sqrt(s / n) / 63.75 : 0;
   }
+  // The same on a scale that is fair between tracks once their volume is evened out.
+  const levelAt = (t, pos, sec) => loudAt(t, pos, sec) * (t.volume ? 0.907 * t.loud / t.volume : 1);
   // Moving a track by a semitone or so can make two keys fit. Returns the smallest move that helps.
   function tune(a, b) {
     if (!a || !b) return { shift: 0, clash: 1.5 };
@@ -430,7 +448,7 @@ function DJCore() {
   const restFor = (n) => Math.max(1, Math.floor(n * 0.6), Math.min(30, n - 5));
 
   // Next track by tempo, key and wanted energy, skipping recent ones.
-  function pickNext(tracks, current, rate, recent, want = 5, lock = false, random = null) {
+  function pickNext(tracks, current, rate, recent, want = 5, lock = false, random = null, clash = null) {
     const pool = tracks.filter((t) => t.info && t !== current);
     const lately = new Set(recent.map(songOf)), fresh = pool.filter((t) => !recent.includes(t) && !lately.has(songOf(t)) && !(current && songOf(t) === songOf(current)));
     const list = fresh.length ? fresh : [...pool].sort((x, y) => recent.lastIndexOf(x) - recent.lastIndexOf(y)).slice(0, 1);
@@ -442,7 +460,8 @@ function DJCore() {
       return e + off * 20 + (off > 0.08 ? 1.5 : 0) + Math.min(3, lock ? tune(current.info.key, t.info.key).clash + Math.abs(tune(current.info.key, t.info.key).shift) * 0.4 : keyClash(current.info.key, rate, t.info.key, r)) * 0.35;
     };
     const ranked = list.map((t) => ({ t, c: cost(t) })).sort((x, y) => x.c - y.c);
-    if (random === 'list') return ranked.slice(0, 14).map((x) => x.t);
+    if (random === 'list' && clash) for (const x of ranked) x.c += clash(x.t); // how badly it goes with this one, as the ear and the tags say
+    if (random === 'list') return ranked.sort((x, y) => x.c - y.c).slice(0, 14).map((x) => x.t);
     if (!random || ranked.length < 2) return ranked[0]?.t ?? null;
     // Several tracks usually fit about as well. Choosing among them keeps two nights from sounding the same.
     const good = ranked.filter((x) => x.c < ranked[0].c + (current ? 0.8 : 1)).slice(0, 12), weight = (x) => Math.exp((ranked[0].c - x.c) / 0.4);
@@ -483,6 +502,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, LISTEN, windows, analyze, adopt, clear, settle, layout, entry, loudAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, steady, mates, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, LISTEN, windows, analyze, adopt, clear, settle, layout, entry, loudAt, levelAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, strangers, steady, mates, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

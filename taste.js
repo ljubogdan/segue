@@ -1,7 +1,7 @@
 // Learns from likes and dislikes how much each part of the judge's cost should count. Pure numbers, no sound.
 // A vote is { like: 1 or 0, count: 1, or 0.5 for a skip, parts: the judge's parts for that mix }.
 function SegueTaste() {
-  const KEYS = ['tempo', 'move', 'sound', 'entry', 'exit', 'voices', 'step', 'key', 'weak', 'groove', 'energy'], PULL = 2, LAST = 30, LEAST = 20;
+  const KEYS = ['tempo', 'move', 'sound', 'entry', 'exit', 'voices', 'step', 'key', 'weak', 'groove', 'energy', 'genre'], PULL = 2, LAST = 30, LEAST = 20;
   const sig = (z) => 1 / (1 + Math.exp(-z)), even = () => Object.fromEntries(KEYS.map((k) => [k, 1]));
   const chance = ({ b, w }, parts) => sig(b - KEYS.reduce((s, k) => s + w[k] * (parts[k] ?? 0), 0));
   // Logistic regression: the chance of a like is sigmoid(b - sum(w * part)). Every weight is pulled towards 1, so a few votes
