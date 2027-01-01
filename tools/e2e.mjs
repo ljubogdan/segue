@@ -53,7 +53,8 @@ const ONLINE = { beat: fs.existsSync(path.join(ROOT, 'net/beat_this_small.onnx')
 // The first Segue takes 31% of a core and 460 MB with these uncompressed songs; 40% and 80 MB more is the limit.
 const WEIGHT = `
     const load = async (i, d) => { await loadTo(d, tracks[i]); d.play(undefined, 20); }, gaps = async () => { let n = 0; for (const d of decks) { await truth(d); n += (lastTruth.repeats ?? 0) + (lastTruth.skips ?? 0); } return n; };
-    const over = async (f) => { const g0 = await gaps(), a = await weigh(), t0 = performance.now(); let top = a.mb; while (!(await f((performance.now() - t0) / 1000))) { await sleep(250); top = Math.max(top, (await weigh()).mb); } const b = await weigh(), sec = (performance.now() - t0) / 1000; return { cpu: Math.round(100 * (b.cpu - a.cpu) / sec), mb: top, gaps: await gaps() - g0, sec: Math.round(sec) }; }, tell = (n, r) => n + ' ' + r.cpu + '% of a core, ' + r.mb + ' MB, ' + r.gaps + ' gaps in ' + r.sec + ' s';
+    const over = async (f, every = 250) => { // looking up the memory holds Chrome up for a moment, so a long run does it only at both ends
+       const g0 = await gaps(), a = await weigh(), t0 = performance.now(); let top = a.mb; let next = every; while (!(await f((performance.now() - t0) / 1000))) { await sleep(250); if (performance.now() - t0 > next) { next += every; top = Math.max(top, (await weigh()).mb); } } const b = await weigh(), sec = (performance.now() - t0) / 1000; top = Math.max(top, b.mb); return { cpu: Math.round(100 * (b.cpu - a.cpu) / sec), mb: top, gaps: await gaps() - g0, sec: Math.round(sec) }; }, tell = (n, r) => n + ' ' + r.cpu + '% of a core, ' + r.mb + ' MB, ' + r.gaps + ' gaps in ' + r.sec + ' s';
     addFiles([0, 1].map((i) => wav('Deck ' + i + '.wav', { ch: 2, sec: 240, f: song(124, i) }))); await until(() => tracks.length === 2 && tracks.every((t) => t.info) && !scanning, 40000);`;
 const NET_CHECKS = {
   'weight with the beat model': ['beat', WEIGHT + `
@@ -75,7 +76,7 @@ const NET_CHECKS = {
 };
 const CHECKS = {
   'weight of two decks': WEIGHT + `
-    await load(0, A); await load(1, B); setX(0.5); A.setLoop(32); B.setLoop(32); await sleep(3000); const r = await over((s) => s > ${SECONDS}); check(!r.gaps, 'gaps: ' + r.gaps); check(r.cpu <= 40 && r.mb <= 540, 'too heavy: ' + tell('', r)); return tell('playing', r);`,
+    await load(0, A); await load(1, B); setX(0.5); A.setLoop(32); B.setLoop(32); await sleep(3000); const r = await over((s) => s > ${SECONDS}, 1e9); check(!r.gaps, 'gaps: ' + r.gaps); check(r.cpu <= 40 && r.mb <= 540, 'too heavy: ' + tell('', r)); return tell('playing', r);`,
 
   // Thousands of random commands. After each one the state must make sense; at the end Automix must still play.
   ...Object.fromEntries([0, 1, 2, 3].map((k) => [`fuzz ${k + 1}`, `
