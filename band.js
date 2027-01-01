@@ -3,11 +3,10 @@ class SegueBand {
   constructor(ctx, out) {
     this.ctx = ctx; this.out = ctx.createGain(); this.out.connect(out); this.strings = {};
     // A small room, so the players stand in the same place as the music.
-    const room = ctx.createConvolver(), wet = ctx.createGain(), ir = ctx.createBuffer(2, Math.round(ctx.sampleRate * 0.9), ctx.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let l = 0; for (let i = 0; i < d.length; i++) { l += 0.5 * (Math.random() * 2 - 1 - l); d[i] = l * Math.exp(-6 * i / d.length); } }
-    room.buffer = ir; this.hall = ctx.createGain(); wet.gain.value = 0.5; this.hall.connect(room).connect(wet).connect(this.out);
+    const ir = this.room = ctx.createBuffer(2, Math.round(ctx.sampleRate * 0.9), ctx.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let l = 0; for (let i = 0; i < d.length; i++) { l += 0.5 * (Math.random() * 2 - 1 - l); d[i] = l * Math.exp(-6 * i / d.length); } }
     const wave = (f, n = 24) => { const a = new Float32Array(n + 1); for (let i = 1; i <= n; i++) a[i] = f(i); return ctx.createPeriodicWave(new Float32Array(n + 1), a); };
     this.waves = { bow: wave((n) => (1 + 0.4 * Math.cos(n * 1.7)) / n), low: wave((n) => 1 / n ** 1.7, 8) };
-    this.parts = []; this.sounds = {};
+    this.parts = []; this.sounds = {}; this.stage = null; this.early = []; this.count = 0;
     const sr = ctx.sampleRate, add = (name, sec, f) => { const b = ctx.createBuffer(1, Math.round(sec * sr), sr), d = b.getChannelData(0); let z = 0; const noise = () => Math.random() * 2 - 1, bright = () => { const n = noise(), v = n - z; z = n; return v; }; for (let i = 0; i < d.length; i++) d[i] = f(i / sr, noise, bright) * Math.min(1, (d.length - i) / (0.004 * sr)); this.sounds[name] = b; };
     const TAU = 2 * Math.PI, thump = (t, f, drop, fast) => Math.sin(TAU * (f * t + drop / fast * (1 - Math.exp(-t * fast))));
     add('kick', 0.32, (t, n) => 0.85 * thump(t, 48, 150, 38) * Math.exp(-t * 10) + (t < 0.002 ? 0.2 * n() : 0));
@@ -31,28 +30,39 @@ class SegueBand {
     add('noise', 2, (t, n) => 0.5 * n());
   }
 
+  // Every new sound node makes Chrome rebuild its audio graph, and that interrupts the music for a moment, even when the node is
+  // silent. So the notes are played on paper first, a second or two ahead, in a context of their own, and one fixed node
+  // (SegueStage) mixes the finished sound in.
+  async open(ready) {
+    await ready; const s = new AudioWorkletNode(this.ctx, 'segue-stage', { numberOfInputs: 0, outputChannelCount: [2] });
+    s.connect(this.out); this.stage = s; for (const m of this.early.splice(0)) s.port.postMessage(m);
+  }
+  tell(m) { this.stage ? this.stage.port.postMessage(m, m.ch?.map((c) => c.buffer) ?? []) : this.early.push(m); }
   // Notes carry absolute times. `check` can end the part early, for example when its deck jumps.
   play(notes, { check = null, gain = 0.8 } = {}) {
-    const bus = this.ctx.createGain(); bus.gain.value = gain; bus.connect(this.out); const send = this.ctx.createGain(); send.gain.value = 0.22; bus.connect(send).connect(this.hall);
-    const part = { notes: [...notes], next: 0, bus, check, live: new Set() };
+    const part = { id: ++this.count, notes: [...notes], next: 0, gain, check, until: 0, busy: 0 };
     this.parts.push(part); this.tick();
     return part;
   }
   stop(part) {
     if (!part) return [...this.parts].forEach((p) => this.stop(p));
     if (!this.parts.includes(part)) return;
-    this.parts.splice(this.parts.indexOf(part), 1);
-    const now = this.ctx.currentTime; part.bus.gain.setTargetAtTime(0, now, 0.03);
-    for (const n of part.live) try { n.stop(now + 0.2); } catch { /* already over */ }
-    setTimeout(() => part.bus.disconnect(), 400);
+    this.parts.splice(this.parts.indexOf(part), 1); this.tell({ drop: part.id });
   }
   tick() {
     const now = this.ctx.currentTime;
     for (const p of [...this.parts]) {
       if (p.check && !p.check()) { this.stop(p); continue; }
-      while (p.next < p.notes.length && p.notes[p.next].t < now + 0.25) { const n = p.notes[p.next++]; if (n.t > now - 0.02 || n.len) this.note(p, n, now); }
-      if (p.next >= p.notes.length && !p.live.size) { this.parts.splice(this.parts.indexOf(p), 1); p.bus.disconnect(); }
+      if (p.next < p.notes.length && p.notes[p.next].t < now + 1) { const some = []; while (p.next < p.notes.length && p.notes[p.next].t < now + 2.5) { const n = p.notes[p.next++]; if (n.len ? n.t + n.len > now : n.t > now - 0.02) some.push(n); } if (some.length) this.rehearse(p, some, now); }
+      if (p.next >= p.notes.length && !p.busy && now > p.until) this.parts.splice(this.parts.indexOf(p), 1);
     }
+  }
+  // Plays a handful of notes into a buffer. One that is due this very moment starts a blink later, but whole.
+  async rehearse(p, notes, now) {
+    const sr = this.ctx.sampleRate, soon = now + 0.04, list = notes.map((n) => (n.t < soon ? { ...n, t: soon, ...(n.len && { len: n.len - (soon - n.t) }) } : n)).filter((n) => !(n.len <= 0)), from = Math.min(...list.map((n) => n.t)); if (!list.length) return;
+    const long = (n) => n.t + (n.len !== undefined ? n.len + 0.6 : n.cut ?? (n.buffer ?? this.sounds[n.sound]).duration), to = Math.max(...list.map(long)) + this.room.duration;
+    p.until = Math.max(p.until, to); p.busy++;
+    try { const c = new OfflineAudioContext(2, Math.ceil((to - from) * sr) + 1, sr), bus = c.createGain(), room = c.createConvolver(), wet = c.createGain(); room.buffer = this.room; wet.gain.value = 0.11; bus.connect(c.destination); bus.connect(room).connect(wet).connect(c.destination); for (const n of list) this.note(c, bus, { ...n, t: n.t - from }); const b = await c.startRendering(); if (this.parts.includes(p)) this.tell({ add: p.id, at: Math.round(from * sr), gain: p.gain, ch: Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i).slice()) }); } finally { p.busy--; }
   }
   // Strings that are struck or plucked are worked out once, a few notes apart, and bent to the notes between.
   pluck(kind, note) {
@@ -64,32 +74,48 @@ class SegueBand {
     this.strings[id] = b; return { buffer: b, base };
   }
   // One note by one player. How it starts, how bright it gets and how it lets go make the instrument.
-  sing(n, at, g, keep) {
-    const c = this.ctx, { gain, len } = n, end = Math.max(at + 0.03, n.t + len), hz = 440 * 2 ** ((n.note - 69) / 12), loud = { strings: 0.15, bass: 0.62, guitar: 0.62, piano: 0.6 }[n.sound] * gain;
-    if (n.sound === 'sub') { const o = c.createOscillator(); o.frequency.setValueAtTime(hz * 2.2, at); o.frequency.exponentialRampToValueAtTime(hz, at + 0.13); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.6 * gain, at + 0.006); g.gain.setTargetAtTime(0, at + 0.12, len / 3.5); o.connect(g); o.start(at); o.stop(end + 0.5); return keep(o); }
-    if (n.sound === 'guitar' || n.sound === 'piano') { const { buffer, base } = this.pluck(n.sound, n.note), s = c.createBufferSource(); s.buffer = buffer; s.playbackRate.value = 2 ** ((n.note - base) / 12); g.gain.setValueAtTime(loud, at); g.gain.setTargetAtTime(0, end, 0.05); s.connect(g); s.start(at); s.stop(end + 0.3); return keep(s); }
+  sing(c, n, at, g) {
+    const { gain, len } = n, end = Math.max(at + 0.03, n.t + len), hz = 440 * 2 ** ((n.note - 69) / 12), loud = { strings: 0.15, bass: 0.62, guitar: 0.62, piano: 0.6 }[n.sound] * gain;
+    if (n.sound === 'sub') { const o = c.createOscillator(); o.frequency.setValueAtTime(hz * 2.2, at); o.frequency.exponentialRampToValueAtTime(hz, at + 0.13); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.6 * gain, at + 0.006); g.gain.setTargetAtTime(0, at + 0.12, len / 3.5); o.connect(g); o.start(at); o.stop(end + 0.5); return; }
+    if (n.sound === 'guitar' || n.sound === 'piano') { const { buffer, base } = this.pluck(n.sound, n.note), s = c.createBufferSource(); s.buffer = buffer; s.playbackRate.value = 2 ** ((n.note - base) / 12); g.gain.setValueAtTime(loud, at); g.gain.setTargetAtTime(0, end, 0.05); s.connect(g); s.start(at); s.stop(end + 0.3); return; }
     const [wave, spread, rise, fall, from, to] = { strings: ['bow', [-9, 0, 8], 0.22, 0.16, 1500, 2600], bass: ['low', [0], 0.008, 0.04, 900, 420] }[n.sound], f = c.createBiquadFilter();
     f.type = 'lowpass'; f.Q.value = 0.6; f.frequency.setValueAtTime(from, at); f.frequency.linearRampToValueAtTime(to, at + Math.min(0.12, (end - at) * 0.6)); f.connect(g);
     g.gain.setValueAtTime(0, at); g.gain.setTargetAtTime(loud, at, rise / 3); g.gain.setTargetAtTime(0, Math.max(at + 0.02, end - fall), fall / 2);
     let wob = null; if (len > 0.35 && n.sound === 'strings') { wob = c.createOscillator(); wob.frequency.value = 5.4; const depth = c.createGain(); depth.gain.setValueAtTime(0, at); depth.gain.linearRampToValueAtTime(12, at + 0.35); wob.connect(depth); wob.depth = depth; wob.start(at); wob.stop(end + 0.2); }
-    for (const cents of spread) { const o = c.createOscillator(); o.setPeriodicWave(this.waves[wave]); o.frequency.value = hz; o.detune.value = cents; wob?.depth.connect(o.detune); o.connect(f); o.start(at); o.stop(end + 0.2); keep(o); }
+    for (const cents of spread) { const o = c.createOscillator(); o.setPeriodicWave(this.waves[wave]); o.frequency.value = hz; o.detune.value = cents; wob?.depth.connect(o.detune); o.connect(f); o.start(at); o.stop(end + 0.2); }
   }
-  note(p, n, now) {
+  note(c, bus, n) {
     const { t, sound, gain, len, hz } = n;
-    const c = this.ctx, end = t + (len ?? 0), g = c.createGain(), at = Math.max(t, now); g.connect(p.bus);
-    if (len && end <= now) return;
-    const keep = (n) => { p.live.add(n); n.onended = () => { p.live.delete(n); g.disconnect(); }; };
-    if (n.note !== undefined) return this.sing(n, at, g, keep);
+    const end = t + (len ?? 0), g = c.createGain(), at = t; g.connect(bus);
+    if (n.note !== undefined) return this.sing(c, n, at, g);
     if (sound === 'riser') {
       const s = c.createBufferSource(), f = c.createBiquadFilter(); s.buffer = this.sounds.noise; s.loop = true; f.type = 'bandpass'; f.Q.value = 1.4;
       f.frequency.setValueAtTime(300, at); f.frequency.exponentialRampToValueAtTime(7000, end); g.gain.setValueAtTime(0.001, at); g.gain.exponentialRampToValueAtTime(gain * 0.5, end); g.gain.setTargetAtTime(0, end, 0.01);
-      s.connect(f).connect(g); s.start(at); s.stop(end + 0.08); keep(s);
+      s.connect(f).connect(g); s.start(at); s.stop(end + 0.08);
     } else if (sound === 'drone') {
       const f = c.createBiquadFilter(), fade = Math.min(4, len / 3); f.type = 'lowpass'; f.frequency.setValueAtTime(220, at); f.frequency.linearRampToValueAtTime(900, end);
       g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(gain * 0.12, at + fade); g.gain.setValueAtTime(gain * 0.12, Math.max(at + fade, end - fade)); g.gain.linearRampToValueAtTime(0, end); f.connect(g);
       // Root and fifth only: they fit major and minor alike.
-      [[2, -6], [2, 6], [3, 4], [4, -4]].forEach(([m, cents]) => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz * m; o.detune.value = cents; o.connect(f); o.start(at); o.stop(end + 0.05); keep(o); });
-    } else { const s = c.createBufferSource(); s.buffer = n.buffer ?? this.sounds[sound]; g.gain.value = gain; s.connect(g); s.start(at); if (n.cut) { g.gain.setValueAtTime(gain, at + n.cut - 0.02); g.gain.linearRampToValueAtTime(0, at + n.cut); s.stop(at + n.cut + 0.02); } keep(s); }
+      [[2, -6], [2, 6], [3, 4], [4, -4]].forEach(([m, cents]) => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz * m; o.detune.value = cents; o.connect(f); o.start(at); o.stop(end + 0.05); });
+    } else { const s = c.createBufferSource(); s.buffer = n.buffer ?? this.sounds[sound]; g.gain.value = gain; s.connect(g); s.start(at); if (n.cut) { g.gain.setValueAtTime(gain, at + n.cut - 0.02); g.gain.linearRampToValueAtTime(0, at + n.cut); s.stop(at + n.cut + 0.02); } }
   }
 }
-if (typeof module !== 'undefined') module.exports = SegueBand;
+// The fixed node. Mixes finished pieces of sound in at their exact moment; a dropped part fades out.
+function SegueStage() {
+  return class extends AudioWorkletProcessor {
+    constructor() {
+      super(); this.list = [];
+      this.port.onmessage = ({ data: m }) => { if (m.add) this.list.push({ id: m.add, at: m.at, gain: m.gain, ch: m.ch, fade: 1, step: 1 }); else for (const x of this.list) if (x.id === m.drop) x.step = Math.exp(-1 / (0.03 * sampleRate)); };
+    }
+    process(_, [out]) {
+      const n = out[0].length, now = currentFrame;
+      for (const x of this.list) {
+        const L = x.ch[0], R = x.ch[1] ?? L, from = Math.max(0, x.at - now), to = Math.min(n, x.at + L.length - now), late = x.late ??= now > x.at ? now : -1e9; // a piece that arrives late starts softly
+        for (let i = from; i < to; i++) { const k = now + i - x.at, g = x.gain * x.fade * Math.min(1, (now + i - late) / 200); out[0][i] += L[k] * g; out[1][i] += R[k] * g; x.fade *= x.step; }
+      }
+      if (this.list.length) this.list = this.list.filter((x) => x.at + x.ch[0].length > now + n && x.fade > 1e-4);
+      return true;
+    }
+  };
+}
+if (typeof module !== 'undefined') module.exports = { SegueBand, SegueStage };

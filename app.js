@@ -7,7 +7,7 @@ Object.entries({ threshold: -3, knee: 2, ratio: 20, attack: 0.002, release: 0.15
 master.gain.value = 0.8;
 master.connect(limiter);
 // A file:// page can only load worklets from a data URL.
-const playerUrl = 'data:text/javascript,' + encodeURIComponent(`registerProcessor('segue', (${SeguePlayer})())`), ready = ctx.audioWorklet.addModule(playerUrl);
+const playerUrl = 'data:text/javascript,' + encodeURIComponent(`registerProcessor('segue', (${SeguePlayer})());registerProcessor('segue-stage', (${SegueStage})())`), ready = ctx.audioWorklet.addModule(playerUrl);
 const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, 0.012);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const settings = (() => { try { return JSON.parse(localStorage.segue ?? '{}') ?? {}; } catch { return {}; } })();
@@ -404,7 +404,7 @@ class Deck {
 }
 
 const tracks = [], recent = [], queue = [], history = [], log = [];
-const MOVES = SegueMoves(), Ear = SegueEar(), Brain = SegueBrain(C, MOVES, Ear), band = new SegueBand(ctx, master);
+const MOVES = SegueMoves(), Ear = SegueEar(), Brain = SegueBrain(C, MOVES, Ear), band = new SegueBand(ctx, master); band.open(ready);
 let xf = 0, auto = false, mix = null, preparing = false, dragged = null, selected = null, view = 'all', sort = { by: null, dir: 1 };
 const A = new Deck('A'), B = new Deck('B'), decks = [A, B];
 const other = (d) => (d === A ? B : A);
