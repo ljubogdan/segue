@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Segue: is this beat one?</title>
+<!-- Plays up to 20 songs from your own folder, four bars each, with a click where Segue hears beat one.
+     Run `tools/get-models.sh beat` and `python3 -m http.server` in the repo, then open http://localhost:8000/tools/beat-one.html -->
+<style>
+  :root { color-scheme: dark; } body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0c0d; color: #e8eaec; font: 17px/1.5 system-ui, sans-serif; }
+  main { width: min(30rem, 100vw - 2.5rem); padding: 2rem 0; } h1 { font-size: 1.5rem; margin: 0 0 .5rem; } p { margin: .5rem 0; } .dim { color: #a2a8ae; }
+  #song { font-size: 1.25rem; font-weight: 600; margin: 1.5rem 0 .25rem; overflow-wrap: anywhere; } .row { display: flex; gap: .75rem; margin-top: 1rem; } [hidden] { display: none !important; }
+  button, label.pick { flex: 1; font: inherit; font-weight: 600; text-align: center; padding: .9rem 1rem; border: 1px solid #3c4146; border-radius: 8px; background: #1b1e21; color: inherit; cursor: pointer; } button:hover:enabled, label.pick:hover { background: #262a2e; } button:disabled { opacity: .4; cursor: default; }
+  button:focus-visible, label.pick:focus-within { outline: 2px solid #fff; outline-offset: 2px; } label.pick { display: block; margin-top: 1.25rem; } label input { position: absolute; opacity: 0; width: 1px; } textarea { width: 100%; box-sizing: border-box; height: 14rem; margin-top: 1rem; background: #141618; color: inherit; border: 1px solid #3c4146; border-radius: 8px; padding: .75rem; font: 14px/1.5 ui-monospace, monospace; }
+</style>
+<main>
+  <h1>Is this beat one?</h1>
+  <p class="dim" id="intro">Pick a folder with your music. You’ll hear 20 random songs, four bars each, with a click on every beat one. Your music stays on this computer.</p>
+  <label class="pick" id="pick">Choose a folder<input id="folder" type="file" webkitdirectory multiple></label>
+  <section id="ask" hidden>
+    <p id="song"></p><p class="dim" id="count" aria-live="polite"></p>
+    <div class="row"><button id="yes">Yes</button><button id="no">No</button></div>
+    <div class="row"><button id="again">Play again</button></div>
+  </section>
+  <section id="end" hidden><p id="score"></p><textarea id="text" readonly aria-label="Your answers"></textarea><div class="row"><button id="copy">Copy my answers</button></div></section>
+</main>
+<script src="../core.js"></script>
+<script>
+const $ = (id) => document.getElementById(id), C = DJCore(), WANT = 20, answers = [], ready = [], skipped = [];
+let songs = [], now = null, voices = [], done = false, ctx = null, model = true;
+// The same two steps as in the app: Segue's own analysis, then the grid settled by the beat model.
+const asker = (w) => { const q = new Map(); let n = 0; w.onmessage = ({ data }) => { const j = q.get(data.id); q.delete(data.id); data.e ? j.no(new Error(data.e)) : j.ok(data.r); }; w.onerror = () => { for (const j of q.values()) j.no(new Error('worker')); q.clear(); }; return (m, give) => new Promise((ok, no) => { q.set(++n, { ok, no }); w.postMessage({ id: n, ...m }, give); }); };
+const think = asker(new Worker(URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})();onmessage=({data:{id,x,heard}})=>{try{postMessage({id,r:C.settle(C.analyze(x),heard)})}catch(e){postMessage({id,e:e.message})}}`]))));
+const hear = asker(new Worker('../listen.js', { name: 'beat' }));
+const decode = (buf, rate) => new OfflineAudioContext(1, 1, rate).decodeAudioData(buf.slice(0)), mono = (b) => C.mono(Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c).slice()));
+async function study(file) {
+  const buf = await file.arrayBuffer(), SR = 22050, low = mono(await decode(buf, SR)), dur = low.length / SR; if (dur < 60 || dur > 900) return null;
+  const listen = async (from) => { const o = Math.floor(from * SR), x = low.slice(o, o + C.LISTEN * SR), r = await hear({ x: [x] }, [x.buffer]); return { beats: r.beats.map((b) => b + o / SR), downs: r.downs.map((b) => b + o / SR) }; };
+  const [mid, late] = C.windows(dur), heard = [await listen(mid)], x = mono(await decode(buf, C.RATE)); let t = await think({ x, heard });
+  if (!C.clear(t) && late) { heard.push(await listen(late)); t = await think({ x, heard }); }
+  if (!C.steady(t) || t.meter === 3) { skipped.push(`${file.name}: ${t.meter === 3 ? 'in three' : 'no steady beat'}`); return null; }
+  const bar = 240 / t.bpm, from = Math.max(0, Math.min(C.downbeatAfter(t, t.best), dur - 5 * bar)), one = C.downbeatAfter(t, from), audio = await decode(buf, 44100), a = Math.floor(one * 44100), n = Math.ceil(4 * bar * 44100), clip = new AudioBuffer({ length: n, numberOfChannels: audio.numberOfChannels, sampleRate: 44100 });
+  for (let c = 0; c < audio.numberOfChannels; c++) clip.copyToChannel(audio.getChannelData(c).subarray(a, a + n), c); // only the four bars stay in memory
+  return { name: file.name, clip, bar, bpm: t.bpm, shaky: !!t.shaky, at: one };
+}
+async function work() { while (songs.length && answers.length + ready.length + (now ? 1 : 0) < WANT) { const f = songs.pop(); try { const s = await study(f); if (s) { ready.push(s); if (!now) next(); } } catch (e) { if (e.message === 'worker' || /model|wasm|fetch/i.test(e.message)) { model = false; break; } skipped.push(`${f.name}: can’t read`); } } done = true; if (!now) next(); }
+function stop() { for (const v of voices) try { v.stop(); } catch { /* not started */ } voices = []; }
+function play() {
+  stop(); const t0 = ctx.currentTime + 0.15, s = ctx.createBufferSource(), g = ctx.createGain(); let top = 0; const d = now.clip.getChannelData(0); for (let i = 0; i < d.length; i += 7) top = Math.max(top, Math.abs(d[i]));
+  s.buffer = now.clip; g.gain.value = 0.5 / (top || 1); s.connect(g).connect(ctx.destination); s.start(t0); voices.push(s);
+  for (let k = 0; k < 4; k++) { const o = ctx.createOscillator(), e = ctx.createGain(), t = t0 + k * now.bar; o.frequency.value = 1800; e.gain.setValueAtTime(0.5, t); e.gain.exponentialRampToValueAtTime(0.001, t + 0.05); o.connect(e).connect(ctx.destination); o.start(t); o.stop(t + 0.06); voices.push(o); }
+}
+function next() {
+  now = ready.shift() ?? null; for (const b of ['yes', 'no', 'again']) $(b).disabled = !now;
+  if (now) { $('song').textContent = now.name; $('count').textContent = `Song ${answers.length + 1}. Is every click on beat one?`; play(); return; }
+  if (!done) { $('song').textContent = 'Listening to the next song…'; $('count').textContent = ''; return; }
+  $('ask').hidden = true; $('end').hidden = false; const yes = answers.filter((a) => a.yes).length;
+  $('score').textContent = !model ? 'The beat model didn’t load. Run tools/get-models.sh beat, then open this page through a web server.' : answers.length ? `${yes} of ${answers.length} right. Send the text below to Claude.` : 'No songs of one to fifteen minutes with a steady beat found.';
+  $('text').value = [`Beat one: ${yes} of ${answers.length}`, ...answers.map((a) => `${a.yes ? 'yes' : 'NO '}  ${a.name}, ${a.bpm.toFixed(1)} BPM, from ${a.at.toFixed(2)} s${a.shaky ? ', unsure' : ''}`), ...(skipped.length ? ['Left out:', ...skipped] : [])].join('\n');
+}
+const answer = (yes) => { stop(); answers.push({ ...now, clip: null, yes }); next(); };
+$('yes').onclick = () => answer(true); $('no').onclick = () => answer(false); $('again').onclick = play; $('copy').onclick = async () => { $('text').select(); await navigator.clipboard.writeText($('text').value).catch(() => document.execCommand('copy')); $('copy').textContent = 'Copied'; };
+$('folder').onchange = (e) => {
+  songs = [...e.target.files].filter((f) => /\.(mp3|flac|m4a|aac|ogg|opus|wav)$/i.test(f.name)); for (let i = songs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [songs[i], songs[j]] = [songs[j], songs[i]]; }
+  ctx = new AudioContext(); $('pick').hidden = $('intro').hidden = true; $('ask').hidden = false; next(); work();
+};
+</script>
