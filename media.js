@@ -62,9 +62,9 @@ const Store = {
   db: null,
   open() {
     return new Promise((done) => {
-      const r = indexedDB.open('segue', 1);
-      r.onupgradeneeded = () => { r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('waves'); r.result.createObjectStore('roots', { keyPath: 'id' }); };
-      r.onsuccess = () => { this.db = r.result; done(true); }; r.onerror = () => done(false);
+      const r = indexedDB.open('segue', 2);
+      r.onupgradeneeded = () => { for (const [name, keyPath] of [['tracks', 'id'], ['waves'], ['roots', 'id'], ['votes', 'at']]) if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, keyPath && { keyPath }); };
+      r.onsuccess = () => { this.db = r.result; this.db.onversionchange = () => { this.db.close(); this.db = null; }; done(true); }; r.onblocked = () => done(false); r.onerror = () => done(false);
     }).catch(() => false);
   },
   run(store, mode, fn) {
@@ -79,4 +79,5 @@ const Store = {
   put(store, value, key) { return this.run(store, 'readwrite', (s) => (key === undefined ? s.put(value) : s.put(value, key))).then(() => true, () => false); },
   del(store, key) { return this.run(store, 'readwrite', (s) => s.delete(key)).catch(() => {}); },
 };
+if (typeof indexedDB !== 'undefined') Store.ready = Store.open();
 if (typeof module !== 'undefined') module.exports = readTags;

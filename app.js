@@ -596,7 +596,7 @@ async function access(ask) {
 }
 async function reconnect() { if (tracks.some((t) => t.handle && !t.file && !t.granted)) await access(true); else pick('folder'); }
 async function restore() {
-  if (!await Store.open()) return;
+  if (!await Store.ready) return;
   roots.push(...(await Store.all('roots')).filter((r) => r.handle && !roots.some((x) => x.id === r.id)));
   const sound = (i) => i && Array.isArray(i.parts) && ['bpm', 'anchor', 'down', 'phrase', 'confidence', 'duration', 'fps', 'start', 'end', 'in', 'out', 'best', 'drop', 'outro', 'energy', 'loud'].every((k) => Number.isFinite(i[k]));
   for (const { version, ...t } of await Store.all('tracks')) {
@@ -708,25 +708,51 @@ function setAuto(on) { auto = on; $('auto').setAttribute('aria-pressed', on); }
 function manual() { band.stop(); if (mix) endMix(false); if (auto) { setAuto(false); say('You have the decks. Automix is off.'); } }
 function grabbed(d, k) { mix?.free.add(d.name + k); if (k === 'tempo' && mix) manual(); }
 
+// Pairs the listener never wants to hear together, in either order.
+const pairOf = (a, b) => [a.id ?? a.title, b.id ?? b.title].sort().join('\n'), apart = new Set(Array.isArray(settings.never) ? settings.never : []);
+const partners = (cur) => { const all = tracks.filter(usable), ok = cur ? all.filter((t) => t === cur || !apart.has(pairOf(cur, t))) : all; return ok.some((t) => t !== cur) ? ok : all; }; // rather a bad pair than silence
+
+// ---------- votes ----------
+// A like or dislike belongs to the mix that just ended, with everything the judge knew about it. Votes stay on this computer.
+const Taste = SegueTaste(); let votes = [], taste = null, lastMix = null;
+const relearn = () => { taste = Taste.learn(votes); };
+Store.ready.then(async () => { votes = await Store.all('votes'); relearn(); });
+function showVote() {
+  const v = lastMix?.vote; $('vote').hidden = !lastMix; if (!lastMix) return;
+  $('like').setAttribute('aria-pressed', v?.like === 1); $('dislike').setAttribute('aria-pressed', v?.like === 0 && v.count === 1); $('reason').hidden = !(v?.like === 0 && v.count === 1); $('reason').value = v?.reason ?? '';
+  $('never').setAttribute('aria-pressed', apart.has(pairOf(lastMix.from, lastMix.to)));
+  $('apartnote').hidden = !apart.size; $('apartnote').firstChild.textContent = `${apart.size} ${apart.size === 1 ? 'pair is' : 'pairs are'} kept apart.`;
+}
+function vote(like, count = 1, reason = '') {
+  if (!lastMix) return; const m = lastMix, v = m.vote;
+  if (v && v.like === like && v.count === count && v.reason === reason) { votes.splice(votes.indexOf(v), 1); m.vote = null; Store.del('votes', v.at); } // the same button again takes it back
+  else { if (!v) votes.push((m.vote = { at: Math.max(Date.now(), (votes.at(-1)?.at ?? 0) + 1), from: m.from.id ?? m.from.title, to: m.to.id ?? m.to.title, move: m.kind, planner: m.planner, parts: m.parts })); Object.assign(m.vote, { like, count, reason }); Store.put('votes', m.vote); }
+  relearn(); showVote();
+}
+$('like').onclick = () => vote(1); $('dislike').onclick = () => vote(0, 1, lastMix?.vote?.like === 0 ? lastMix.vote.reason : ''); $('reason').onchange = () => vote(0, 1, $('reason').value);
+$('never').onclick = () => { const k = pairOf(lastMix.from, lastMix.to); apart.has(k) ? apart.delete(k) : apart.add(k); remember('never', [...apart]); showVote(); };
+$('together').onclick = () => { apart.clear(); remember('never', []); showVote(); $('apartnote').hidden = true; };
+$('apartnote').hidden = !apart.size; $('apartnote').firstChild.textContent = `${apart.size} ${apart.size === 1 ? 'pair is' : 'pairs are'} kept apart.`;
+
 function refreshNext() { const m = main(); if (auto && !mix && m && queue.length) { const o = other(m); if (o.auto && o.track !== queue[0]) prepare(o); } }
 async function prepare(d) {
   if (preparing) return;
   const cur = other(d); preparing = true;
   const best = queue.length ? null : await draft(cur, cur.lock && d.lock).catch(() => null);
-  const t = queue.shift() ?? best?.song ?? C.pickNext(tracks.filter(usable), cur.track, cur.rate, recent, wanted(), cur.lock && d.lock, Math.random) ?? (cur.track && usable(cur.track) ? cur.track : null); // a library of one repeats
+  const t = queue.shift() ?? best?.song ?? C.pickNext(partners(cur.track), cur.track, cur.rate, recent, wanted(), cur.lock && d.lock, Math.random) ?? (cur.track && usable(cur.track) ? cur.track : null); // a library of one repeats
   if (!t) { preparing = false; return; }
-  try { if (await d.load(t)) { d.auto = true; if (best && best.song === t && cur.track?.info === best.from) plan = { key: null, a: best.from, to: t, chance: best.chance }; } } catch { if (t.info) t.bad = true; say(`Can’t read “${t.title}”. Picking another track.`, true); }
+  try { if (await d.load(t)) { d.auto = true; if (best && best.song === t && cur.track?.info === best.from) plan = { key: null, a: best.from, to: t, chance: best.chance }; drafted = best && best.song === t ? t : null; } } catch { if (t.info) t.bad = true; say(`Can’t read “${t.title}”. Picking another track.`, true); }
   preparing = false; renderList();
 }
 // Drafts whole mixes with the best few songs and keeps the one the judge likes: song, exit, entry and move together.
-let ears = null;
+let ears = null, drafted = null;
 async function draft(cur, lock) {
   const a = cur.track?.info; if (!a?.full || !cur.playing) return null;
-  const songs = C.pickNext(tracks.filter(usable), cur.track, cur.rate, recent, wanted(), lock, 'list'); if (!songs || songs.length < 2) return null;
+  const songs = C.pickNext(partners(cur.track), cur.track, cur.rate, recent, wanted(), lock, 'list'); if (!songs || songs.length < 2) return null;
   await Promise.all(songs.map((t) => hydrate(t).catch(() => null)));
   if (!ears || ears.size !== tracks.length) { ears = C.earshot(tracks); ears.size = tracks.length; }
   const list = songs.filter((t) => t.info?.full).map((t) => ({ t, b: C.entry(t.info, enter()), level: t.level, apart: ears(a, t.info) }));
-  const best = Brain.choose(list, { a: tuned(cur), entered: cur.entered, aRate: cur.rate, lock, levelA: cur.track.level, energy: wanted(), style: $('style').value, band: $('band').value, maxPlay: maxPlay(), beats: beats(), recent: kinds, lately: players });
+  const best = Brain.choose(list, { a: tuned(cur), entered: cur.entered, aRate: cur.rate, lock, levelA: cur.track.level, energy: wanted(), style: $('style').value, band: $('band').value, maxPlay: maxPlay(), beats: beats(), recent: kinds, lately: players }, { taste: taste ?? undefined });
   for (const t of songs) if (t !== best?.song) release(t); // waveforms are big
   return best && { ...best, from: a };
 }
@@ -782,8 +808,10 @@ function beginMix(from, to, soon) {
   to.play(p.bStart, p.bPos); to.entered = p.bPos;
   if (p.kind === 'echo' || MOVES[p.kind]?.type === 'cut') from.stopAt(p.bStart);
   for (const h of p.hand ?? []) from.hand(h.type, h.at, h.len, h.slice); // cut exactly on the drop
+  const far = ears?.(a, own) ?? 0.5, parts = Brain.judge({ a, b, aPos, now, m, p, apart: far, off: Math.abs((to.track.level ?? 5) - wanted()) }).parts;
+  lastMix = null; showVote();
   kinds.push(p.kind); if (m.player) players.push(m.player);
-  mix = { ...p, from, to, x0: from === A ? 0 : 1, free: new Set(), step: 0, volume: from.ui.c.volume.value };
+  mix = { ...p, parts, planner: drafted === to.track ? 'judge' : 'simple', from, to, x0: from === A ? 0 : 1, free: new Set(), step: 0, volume: from.ui.c.volume.value };
   if (MOVES[p.kind]?.gate) cutUp(mix, MOVES[p.kind].gate);
   if (p.kind === 'hook') singAlong(mix, hook.clip, from.rate, from.shift).catch(() => {});
   mix.part = band.play(Brain.score(p, m, b.key && { ...b.key, root: (b.key.root + to.shift + 12) % 12 }));
@@ -844,7 +872,7 @@ function follow(m, now) {
   if (Math.abs(off) < 0.25) m.to.setRate(clamp(m.bRate + clamp(off * 0.06, -0.012, 0.012), m.bRate * 0.98, m.bRate * 1.02));
 }
 function endMix(finished) {
-  const { from, to, x0, bStart, kind, volume, hold, part, words } = mix; mix = null; openGate(from); openGate(to);
+  const { from, to, x0, bStart, kind, volume, hold, part, words, parts, planner } = mix; mix = null; openGate(from); openGate(to);
   if (!finished) {
     band.stop(part); if (words) band.stop(words);
     if ((['echo', 'loop', 'bridge'].includes(kind) || MOVES[kind]?.type === 'cut') && from.playing) { from.loop = null; from.seek(from.at()); } // drop whatever was scheduled
@@ -855,6 +883,7 @@ function endMix(finished) {
   to.set('low', 0); to.set('mid', 0); to.set('high', 0); to.set('filter', 0); to.set('volume', 1); glide(from.wash.gain, 0); setX(x0 ? 0 : 1);
   from.stop(); from.loop = null; from.auto = true; glide(from.send.gain, 0); played(to.track); from.label();
   to.easeAt = ctx.currentTime + hold; // keep the tempo while the band is still playing
+  lastMix = { from: from.track, to: to.track, kind, parts, planner, at: performance.now(), vote: null }; showVote();
   if (auto) prepare(from);
 }
 // Two tempos meet in the middle: before the mix the old track slowly moves half way, so neither is stretched much.
@@ -915,7 +944,8 @@ async function startAuto() {
   else if (!mix) setX(d === A ? 0 : 1);
   navigator.wakeLock?.request('screen').catch(() => {});
 }
-function mixNow() { const d = main(); if (d && !mix && other(d).buffer && !other(d).playing) { if (d.loop) d.setLoop(0); beginMix(d, other(d), true); } }
+function mixNow() { const d = main(); if (d && !mix && other(d).buffer && !other(d).playing) { if (lastMix && !lastMix.vote && performance.now() - lastMix.at < 20000) vote(0, 0.5, 'skipped'); // sent away at once: half a dislike
+    if (d.loop) d.setLoop(0); beginMix(d, other(d), true); } }
 
 $('auto').onclick = startAuto; $('mixnow').onclick = mixNow;
 $('xf').oninput = (e) => { mix?.free.add('xf'); setX(+e.target.value); };

@@ -25,6 +25,7 @@ button:disabled { color:#5d6268; }
 #rec[aria-pressed=true] { background:#e5483d; color:#fff; }
 #status { flex:1; min-width:0; padding:0 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #status.bad { color:#ff9c8f; }
+#vote { display:flex; align-items:center; gap:4px; white-space:nowrap; } #vote span { color:var(--dim); margin-right:2px; } #vote [aria-pressed=true] { background:var(--text); color:#141517; }
 
 #waves { width:100%; height:172px; display:block; background:#0b0c0d; }
 

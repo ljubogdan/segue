@@ -13,6 +13,11 @@
   <button id="auto" aria-pressed="false">Automix</button>
   <button id="mixnow" disabled title="Start the transition at the next bar (M)">Mix now</button>
   <div id="status" role="status"></div>
+  <div id="vote" role="group" aria-label="How was that mix?" hidden>
+    <span>That mix?</span><button id="like" aria-pressed="false">Like</button><button id="dislike" aria-pressed="false">Dislike</button>
+    <select id="reason" aria-label="Why?" hidden><option value="">Why?</option><option>cut the singing</option><option>songs don’t fit</option><option>beats off</option><option>too empty</option><option>too long</option><option>too busy</option><option>loudness jump</option></select>
+    <button id="never" aria-pressed="false" title="Automix won’t mix these two into each other again">Never these two</button>
+  </div>
   <label>Energy <select id="energy"><option value="0" selected>Journey</option><option value="3">Chill</option><option value="6">Groove</option><option value="9">Peak</option></select></label>
   <label title="How much the DJ adds">Style <select id="style"><option value="clean">Smooth</option><option value="club" selected>Club</option><option value="wild">Wild</option></select></label>
   <label title="How often the band plays along">Band <select id="band"><option value="auto" selected>DJ decides</option><option value="more">More</option><option value="off">Off</option></select></label>
@@ -66,6 +71,7 @@
   <label>Start at <select id="enter"><option value="start">Beginning</option><option value="beat">First beat</option><option value="best" selected>Best part</option></select></label>
   <label class="tick" hidden>Hear the beat better (12 MB) <input id="hearbeat" type="checkbox"></label>
   <label class="tick" hidden>Hear the singing (39 MB) <input id="hearvoice" type="checkbox"></label>
+  <p id="apartnote" hidden><span></span> <button id="together">Allow them again</button></p>
   <p>Style, in the top bar, sets how much the DJ adds. Smooth keeps to long, gentle blends without extras. Club adds drums, risers and tricks where they fit. Wild does it more often.</p>
   <form method="dialog"><button>Done</button></form>
 </dialog>
@@ -87,6 +93,7 @@
 <script src="moves.js"></script>
 <script src="brain.js"></script>
 <script src="band.js"></script>
+<script src="taste.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
