@@ -9,12 +9,14 @@
   h1 { font-size: 1.5rem; margin: 0; } p { margin: .5rem 0; } .dim { color: #a2a8ae; } audio { width: 100%; margin: 1.25rem 0 .5rem; } .row { display: flex; gap: .75rem; margin-top: 1rem; } .why { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
   #ask .row button { padding: .6rem .4rem; } button { flex: 1; min-height: 48px; font: inherit; font-weight: 600; padding: .6rem 1rem; border: 1px solid #3c4146; border-radius: 8px; background: #1b1e21; color: inherit; cursor: pointer; } .why button { flex: none; font-weight: 400; } button[aria-pressed=true] { background: #e8eaec; color: #0b0c0d; } button:disabled { opacity: .4; } button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   textarea { width: 100%; height: 14rem; margin-top: 1rem; background: #141618; color: inherit; border: 1px solid #3c4146; border-radius: 8px; padding: .75rem; font: 14px/1.5 ui-monospace, monospace; }
+  label { display: block; margin-top: 1rem; } #note { height: 4.5rem; margin-top: .5rem; font: inherit; }
 </style>
 <main>
   <section id="ask">
     <h1 id="count"></h1><p class="dim" id="when"></p><audio id="play" controls preload="auto"></audio>
     <div class="row"><button id="like" aria-pressed="false">Like</button><button id="dislike" aria-pressed="false">Dislike</button><button id="unsure" aria-pressed="false">Not sure</button></div>
     <div id="reasons" hidden><p class="dim">What was wrong? Pick any.</p><div class="why" id="why"></div></div>
+    <label class="dim" for="note">Comment (optional)</label><textarea id="note"></textarea>
     <div class="row"><button id="back">Back</button><button id="next">Next</button></div>
   </section>
   <section id="end" hidden><h1>Done, thank you</h1><p class="dim">Copy this and paste it to Claude.</p><textarea id="text" readonly aria-label="Your votes"></textarea><div class="row"><button id="again">Back</button><button id="copy">Copy my votes</button></div></section>
@@ -23,16 +25,18 @@
 const CLIPS = /*CLIPS*/[], WHY = ['cut the singing', 'songs don’t fit', 'beats off', 'too empty', 'too long', 'too busy', 'loudness jump'], $ = (id) => document.getElementById(id), NAME = 'segue-votes-' + (CLIPS[0]?.id ?? '');
 let at = 0, votes = {}; try { votes = JSON.parse(localStorage[NAME] ?? '{}'); } catch { /* private window */ }
 const keep = () => { try { localStorage[NAME] = JSON.stringify(votes); } catch { /* lasts until the page closes */ } }, clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-function draw() { const c = CLIPS[at], v = votes[c.id]; $('like').setAttribute('aria-pressed', v?.like === true); $('dislike').setAttribute('aria-pressed', v?.like === false); $('unsure').setAttribute('aria-pressed', v?.like === null); $('reasons').hidden = v?.like !== false; for (const b of $('why').children) b.setAttribute('aria-pressed', !!v?.why?.includes(b.textContent)); $('next').disabled = !v; $('back').disabled = !at; $('next').textContent = at === CLIPS.length - 1 ? 'Finish' : 'Next'; }
+const said = (c) => (votes[c.id]?.note ?? '').replace(/\s+/g, ' ').trim(), vote = (v) => { const id = CLIPS[at].id; votes[id] = { ...v, note: votes[id]?.note }; keep(); draw(); };
+function draw() { const c = CLIPS[at], v = votes[c.id]; $('like').setAttribute('aria-pressed', v?.like === true); $('dislike').setAttribute('aria-pressed', v?.like === false); $('unsure').setAttribute('aria-pressed', v?.like === null); $('reasons').hidden = v?.like !== false; for (const b of $('why').children) b.setAttribute('aria-pressed', !!v?.why?.includes(b.textContent)); $('next').disabled = v?.like === undefined; $('back').disabled = !at; $('next').textContent = at === CLIPS.length - 1 ? 'Finish' : 'Next'; }
 function show(i) {
   at = i; $('play').pause(); const end = at >= CLIPS.length; $('ask').hidden = end; $('end').hidden = !end;
-  if (end) { $('text').value = CLIPS.filter((c) => votes[c.id]).map((c) => `${c.id} ${votes[c.id].like === null ? 'unsure' : votes[c.id].like ? 'like' : 'dislike'}${votes[c.id].why?.length ? ': ' + votes[c.id].why.join(', ') : ''}`).join('\n'); return; }
-  const c = CLIPS[at]; $('count').textContent = `Mix ${at + 1} of ${CLIPS.length}`; $('when').textContent = `The mix starts at ${clock(c.mix)}.`; $('play').src = 'data:audio/webm;base64,' + c.audio; draw();
+  if (end) { $('text').value = CLIPS.filter((c) => votes[c.id]?.like !== undefined).map((c) => `${c.id} ${votes[c.id].like === null ? 'unsure' : votes[c.id].like ? 'like' : 'dislike'}${votes[c.id].why?.length ? ': ' + votes[c.id].why.join(', ') : ''}${said(c) ? ' | ' + said(c) : ''}`).join('\n'); return; }
+  const c = CLIPS[at]; $('count').textContent = `Mix ${at + 1} of ${CLIPS.length}`; $('when').textContent = `The mix starts at ${clock(c.mix)}.`; $('play').src = 'data:audio/webm;base64,' + c.audio; $('note').value = votes[c.id]?.note ?? ''; draw();
 }
 // Chrome's recordings don't say how long they are. Jumping far past the end makes it find out, so the seek bar works.
 $('play').onloadedmetadata = (e) => { const a = e.target; if (a.duration !== Infinity) return; a.ondurationchange = () => { if (a.duration === Infinity) return; a.ondurationchange = null; a.currentTime = 0; }; a.currentTime = 1e9; };
 $('why').append(...WHY.map((w) => { const b = document.createElement('button'); b.textContent = w; b.onclick = () => { const v = votes[CLIPS[at].id], l = (v.why ??= []); l.includes(w) ? l.splice(l.indexOf(w), 1) : l.push(w); keep(); draw(); }; return b; }));
-$('like').onclick = () => { votes[CLIPS[at].id] = { like: true }; keep(); draw(); }; $('unsure').onclick = () => { votes[CLIPS[at].id] = { like: null }; keep(); draw(); }; $('dislike').onclick = () => { if (votes[CLIPS[at].id]?.like !== false) votes[CLIPS[at].id] = { like: false, why: [] }; keep(); draw(); };
+$('like').onclick = () => vote({ like: true }); $('unsure').onclick = () => vote({ like: null }); $('dislike').onclick = () => { if (votes[CLIPS[at].id]?.like !== false) vote({ like: false, why: [] }); };
+$('note').oninput = () => { const id = CLIPS[at].id; votes[id] = { ...votes[id], note: $('note').value }; keep(); };
 $('next').onclick = () => show(at + 1); $('back').onclick = () => show(at - 1); $('again').onclick = () => show(CLIPS.length - 1); $('copy').onclick = async () => { $('text').select(); await navigator.clipboard.writeText($('text').value).catch(() => document.execCommand('copy')); $('copy').textContent = 'Copied'; };
 CLIPS.length ? show(0) : ($('ask').textContent = 'No clips here yet. Run tools/clips.mjs.');
 </script>
