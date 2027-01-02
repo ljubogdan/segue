@@ -1133,3 +1133,4 @@ $('waves').onclick = (e) => {
 };
 setX(0); renderList(); paint();
 restore();
+if (/^https?:$/.test(location.protocol)) navigator.serviceWorker?.register('sw.js').catch(() => {}); // works without internet from the second visit on

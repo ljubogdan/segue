@@ -1,0 +1,20 @@
+# Puts Segue on GitHub Pages with its listening models. It never runs by itself: start it by hand under Actions.
+name: Publish to GitHub Pages
+on: workflow_dispatch
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: true }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.page.outputs.page_url }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm test
+      - run: tools/get-models.sh all
+      - run: mkdir site && cp *.js *.html *.css README.md LICENSES.md LICENSE site/ && cp -r net docs site/
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: page
+        uses: actions/deploy-pages@v4

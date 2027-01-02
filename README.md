@@ -102,8 +102,8 @@ tools/get-models.sh all        # into net/: Beat This! (MIT), Spleeter (MIT) and
 python3 -m http.server         # then open http://localhost:8000
 ```
 
-The switches are in *DJ settings*. `node tools/bench.mjs ../segue-songs --net` measures the result on free test songs, which `tools/get-songs.sh` fetches.
+From a web server, Segue also keeps itself on the computer, so it opens without internet the next time. The switches are in *DJ settings*. `node tools/bench.mjs ../segue-songs --net` measures the result on free test songs, which `tools/get-songs.sh` fetches.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The optional listening models have [their own notices](LICENSES.md).
