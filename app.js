@@ -434,7 +434,7 @@ function setX(v) {
 const main = () => { const p = decks.filter((d) => d.playing && d.track); return p.length === 2 ? (xf < 0.5 ? A : B) : p[0] ?? null; };
 
 // ---------- library ----------
-const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 8;
+const HEAVY = ['low', 'full', 'high', 'onset'], VERSION = 9;
 const LONGEST = 45 * 60; // seconds; a decoded hour takes over a gigabyte
 const usable = (t) => t.info && !t.bad && t.info.duration <= LONGEST && (t.demo !== undefined || t.file || t.granted);
 async function fileOf(t) { return t.file ?? t.handle.getFile(); }
@@ -471,7 +471,7 @@ function release(t) { if (t.stored && !decks.some((d) => d.track === t)) for (co
 // Analysis uses most of the processor cores, each with its own worker.
 const LANES = clamp((navigator.hardwareConcurrency || 4) - 2, 1, 6);
 const workerUrl = URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})(),L=(${SegueAlac.toString()})(),V=(${SegueVoice.toString()})(),E=(${SegueEar.toString()})();
-const hear=(x,heard)=>{let t=C.analyze(C.mono(x));if(heard)t=C.settle(t,heard);t.ear=E.listen(x,t,C.RATE);return t;};
+const hear=(x,heard)=>{let t=C.analyze(C.mono(x));if(heard)t=C.settle(t,heard);t.ear=E.listen(x,t,C.RATE);return C.turnings(t);};
 onmessage=({data:{id,x,heard,demo,sr,alac,sing}})=>{try{const r=sing?V.hook(...sing):alac?L.decode(alac):x?hear(x,heard):C.demo(demo,sr);postMessage({id,r},alac?r.channels.map(c=>c.buffer):[])}catch(e){postMessage({id,e:e.message})}}`], { type: 'text/javascript' }));
 // Analysis blocks a worker for a while, so the clock gets its own.
 const clock = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),50)"], { type: 'text/javascript' })));
@@ -570,7 +570,7 @@ async function hearVoice(t, ear) {
   const info = t.info, SR = 44100, N = 4096, H = 1024, piece = 1024; // frames in one go, 24 seconds
   const b = await decode(t, SR), L = b.getChannelData(0), R = b.getChannelData(Math.min(1, b.numberOfChannels - 1)), share = []; let hop = H / SR;
   for (let o = 0; o + N <= L.length; o += piece * H) { const end = o + (piece - 1) * H + N, r = await ear.ask(L.slice(o, end), R.slice(o, end)); hop = r.hop; share.push(...r.share); if (!calm(t, info)) return; }
-  info.voice = Ear.voice(info.ear, share, hop); await persist(t, false); renderList();
+  info.voice = Ear.voice(info.ear, share, hop); C.cues(info); await persist(t, false); renderList();
 }
 for (const kind in MODELS) { const box = $(`hear${kind}`); box.onchange = () => { remember(`hear-${kind}`, box.checked); if (!box.checked && ear?.kind === kind) ear.close(); listenClosely(); }; }
 if (/^https?:$/.test(location.protocol)) Promise.all(Object.entries(MODELS).map(async ([kind, file]) => { have[kind] = await fetch(`net/${file}.onnx`, { method: 'HEAD' }).then((r) => r.ok, () => false); const box = $(`hear${kind}`); box.parentElement.hidden = !have[kind]; box.checked = !!wants(kind); })).then(listenClosely);

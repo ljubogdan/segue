@@ -104,8 +104,51 @@ function DJCore() {
     }
     groove(t, beats);
     structure(t, L, F, H, beats);
+    if (t.ear) turnings(t);
     return t;
   }
+
+  // ---------- turning points ----------
+  // Songs aren't all built in even blocks from the first beat. A cue is a bar where something really happens. Signs: a new
+  // section, a chord loop that starts over or a chord that moves after a long rest, drums or bass coming in; and, once the voice
+  // has been heard, a sung line that ends and singing that starts or stops. Needs the levels and the chords.
+  function turnings(t) {
+    t.signs = []; t.cues = []; t.steps = undefined; if (!steady(t) || !t.ear || !t.full) return t;
+    const P = 60 / t.bpm, beats = Math.floor((t.duration - t.anchor) / P), lv = (v) => Array.from({ length: beats }, (_, i) => { let s = 0; const a = Math.max(0, Math.round((t.anchor + i * P) * t.fps)), b = Math.min(v.length, Math.round((t.anchor + (i + 1) * P) * t.fps)); for (let j = a; j < b; j++) s += v[j]; return s / Math.max(1, b - a) / 63.75; });
+    const L = lv(t.low), F = lv(t.full), H = lv(t.high), M = F.map((f, i) => Math.sqrt(Math.max(0, f * f - L[i] * L[i]))), e = t.ear, chord = Array.from({ length: beats }, (_, i) => { const k = Math.round((t.anchor + i * P - e.from) / e.step); return e.sure[k] > 35 ? e.chord[k] : -1; }), bars = []; for (let i = t.down; i + 4 <= beats; i += 4) bars.push(i);
+    const on = bars.map(() => 0), avg = (v, a, b) => { a = Math.max(0, a); b = Math.min(beats, b); let s = 0; for (let i = a; i < b; i++) s += v[i]; return b > a ? s / (b - a) : 0; };
+    // A new section: the four bars before and after differ more than around any other bar nearby.
+    const diff = bars.map((i) => (i < 8 || i + 8 > beats ? 0 : Math.hypot(...[L, M, H].map((v) => avg(v, i, i + 16) - avg(v, i - 16, i))))), m = avg(diff, 0, diff.length) || 0, sd = Math.sqrt(diff.reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, diff.length));
+    diff.forEach((x, b) => { if (x > m + 0.5 * sd && x >= Math.max(...diff.slice(Math.max(0, b - 4), b + 5))) on[b]++; });
+    // The chord loop of two or four bars that repeats most. It begins on the bar of the loop where the song changes most,
+    // and counts wherever the chords around it really repeat.
+    const same = (b, n) => { let s = 0, c = 0; for (let k = 0; k < 4 * n; k++) { const x = chord[bars[b] + k], y = chord[bars[b] + k + 4 * n]; if (x >= 0 && y >= 0) { c++; s += x === y; } } return c > 2 * n ? s / c : 0; }, rich = (b, n) => new Set(chord.slice(bars[b], bars[b] + 4 * n).filter((c) => c >= 0)).size > 1;
+    const turn = bars.map((i, b) => (i && chord[i] >= 0 && chord[i - 1] >= 0 && chord[i] !== chord[i - 1] ? 1 : 0) + diff[b] / (m + sd || 1)), loops = [4, 2].map((n) => { const good = bars.map((_, b) => b + 2 * n <= bars.length && same(b, n) > 0.7 && rich(b, n)), sum = Array(n).fill(0); turn.forEach((x, b) => { if (good[b] || good[b - n]) sum[b % n] += x; }); const from = sum.indexOf(Math.max(...sum)); return { size: good.filter(Boolean).length * (n === 4 ? 1 : 0.9), at: new Set(bars.map((_, b) => b).filter((b) => b % n === from && (good[b] || good[b - n]))) }; }).sort((x, y) => y.size - x.size)[0];
+    bars.forEach((i, b) => { let moved = i > 0 && chord[i] >= 0 && chord[i] !== chord[i - 1] && chord[i - 1] >= 0; if (moved) for (let k = i - 2; k >= 0 && (i - k) * P < 6; k--) if (chord[k] !== chord[i - 1]) { moved = false; break; } if (loops.at.has(b) || (moved && i * P > 6)) on[b]++; });
+    // Drums or bass come in after a real rest, and stay.
+    const rest = Math.ceil(1.2 / P), stay = Math.ceil(1 / P); for (const [k, v] of [L, H].entries()) { const usual = [...v].sort((a, b) => a - b)[Math.floor(beats * 0.6)] || 1; bars.forEach((i, b) => { if (i < rest || (k && on[b] & 64)) return; if (Math.max(...v.slice(i - rest, i)) < 0.25 * usual && Math.min(...v.slice(i, i + stay)) > 0.4 * usual) on[b] = (on[b] | 64) + 1; }); }
+    // Where the eight-bar blocks begin, if there are any: on the bar where the most happens, heard over the whole song.
+    const block = Array(8).fill(0); on.forEach((x, b) => { block[b % 8] += (x & 63) + 0.5 * turn[b]; }); const half = [0, 1, 2, 3].map((k) => block[k] + block[k + 4]), four = half.indexOf(Math.max(...half)), eight = block[four] >= block[four + 4] ? four : four + 4; t.phrase = eight;
+    on.forEach((x, b) => { if ((x & 63) - loops.at.has(b) > 0 && b % 4 === four) on[b]++; }); // a loop that merely starts over doesn't prove itself
+    t.signs = bars.map((i, b) => ({ at: t.anchor + i * P, n: on[b] & 63 })); t.peak = t.best;
+    return cues(t);
+  }
+  // Adds what the voice tells, and lets the strong points of the song fall on real cues instead of an even grid.
+  function cues(t) {
+    if (!t.signs?.length) { t.cues = []; return t; }
+    const e = t.ear, v = t.voice, P = 60 / t.bpm, sing = (at, k) => { const i = Math.round((at - e.from) / e.step) + k; return v[i] > 50; };
+    t.cues = t.signs.map(({ at, n }) => {
+      if (v) { const now = sing(at, 0), before = [1, 2, 3, 4].some((k) => sing(at, -k)), quiet = (a, b) => { for (let k = a; k < b; k++) if (sing(at, k)) return false; return true; }; if (before && !now && quiet(0, 2)) n++; if ((before && quiet(0, 8)) || (!sing(at, -1) && quiet(-8, -1) && (now || sing(at, 1)))) n++; }
+      return { at: Math.round(at * 1000) / 1000, n };
+    }).filter((c) => c.n > 0);
+    const snap = (at, reach) => t.cues.filter((c) => Math.abs(c.at - at) < reach * P + 0.1 && c.n > 1).sort((x, y) => y.n - x.n || Math.abs(x.at - at) - Math.abs(y.at - at))[0]?.at ?? at, out = (t.out ?? t.end) - ((t.out ?? t.end) - t.in > 150 ? Math.max(64 * P, 75) : 64 * P);
+    // The 16-beat steps the DJ leaves by move onto the nearest real cue too, if there is one within two bars.
+    t.steps ??= t.parts; const list = t.steps.map((p) => ({ ...p, at: snap(p.at, 8) })); t.parts = list.filter((p, i) => !i || p.at > list[i - 1].at + 4 * P);
+    const best = snap(t.peak, 16); t.best = best <= out || best <= t.peak ? Math.max(t.in, best) : t.peak;
+    return t;
+  }
+  // How good a place this is to change songs, from 0 to 1.
+  const cueAt = (t, pos) => { let n = 0; for (const c of t.cues ?? []) if (Math.abs(c.at - pos) < 0.6 * 60 / t.bpm) n = Math.max(n, c.n); return Math.min(n, 3) / 3; };
 
   // Where the beat really starts and stops. Talking, film scenes and ambient intros have no steady beat,
   // so their onsets don't pile up on the beat.
@@ -202,14 +245,14 @@ function DJCore() {
     const level = (i) => avg(L, i, i + 16) + avg(F, i, i + 16);
     // The outro starts where the energy drops for good. A breakdown comes back up, so it doesn't count.
     const stays = (i) => { for (let j = i; j + 16 <= beats && t.anchor + j * P < t.out - 12 * P; j += 16) if (level(j) > 0.85 * level(i - 16)) return false; return true; };
-    const length = t.out - t.in, phrases = [];
+    const length = t.out - t.in, phrases = [], room = length > 150 ? Math.max(64 * P, 75) : 64 * P; // enough left to play after the best part
     let up = 0.12, fall = 0.12;
     for (let i = t.down + t.phrase * 4; i < beats; i += 32) {
       const at = t.anchor + i * P, d = level(i) - level(i - 16);
       if (at < t.in - P) continue;
       if (i >= 16 && at < t.in + length * 0.4 && d > up) { up = d; t.drop = at; }
       if (at > t.in + length * 0.6 && at < t.out - 16 * P && -d > fall && stays(i)) { fall = -d; t.outro = at; }
-      if (at <= t.in + length * 0.6 && at <= t.out - 64 * P) phrases.push({ at, v: [avg(L, i, i + 32), avg(M, i, i + 32), avg(H, i, i + 32)] });
+      if (at <= t.in + length * 0.6 && at <= t.out - room) phrases.push({ at, v: [avg(L, i, i + 32), avg(M, i, i + 32), avg(H, i, i + 32)] });
     }
     // The best part: the first phrase that is about as strong as the track gets, with enough left to play.
     // Bass, mids and highs each count against their own peak, or the kick drum would drown out the rest.
@@ -505,6 +548,6 @@ function DJCore() {
     return [L, R];
   }
 
-  return { RATE, HOP, FPS, DEMOS, mono, LISTEN, windows, analyze, adopt, clear, settle, layout, entry, loudAt, levelAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, strangers, steady, mates, reach, keyName, keyClash, demo };
+  return { RATE, HOP, FPS, DEMOS, mono, LISTEN, windows, analyze, adopt, clear, settle, layout, entry, loudAt, levelAt, groovePrint, restFor, lockGrooves, tune, scaleGrid, shiftGrid, setDown, setTempo, beatNear, downbeatAfter, matchRate, mixOut, planMix, pickNext, earshot, strangers, turnings, cues, cueAt, steady, mates, reach, keyName, keyClash, demo };
 }
 if (typeof module !== 'undefined') module.exports = DJCore();

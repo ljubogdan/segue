@@ -72,20 +72,55 @@ function SegueBrain(C, M, Ear) {
   }
 
   // How long a track gets: stay while it burns, leave when the energy falls, never in the middle of a build-up.
+  const atLeast = (a, entered) => entered + Math.max(45, 0.2 * a.duration); // nobody is sent home sooner
   function leave(a, { entered = a.in, aRate = 1, level = 5, energy = 5, wiggle = 0, maxPlay = null, beats = 32 }) {
     if (a.marks?.out > entered + 5) return { at: Math.min(a.marks.out, a.duration - 1), exact: true, marked: true, why: 'you marked it' };
     const last = C.mixOut(a, beats, Infinity, entered);
     if (maxPlay !== null) return { at: C.mixOut(a, beats, maxPlay, entered), why: maxPlay === Infinity ? 'the track is ending' : 'its time is up' };
     const ideal = clamp(95 + 8 * (level - 5) + 6 * (energy - 5) + 18 * wiggle, 60, 180);
     let best = null;
-    (a.parts ?? []).forEach((p, i) => {
-      const sec = (p.at - entered) / aRate, before = a.parts[i - 1];
-      if (!before || sec < 40 || p.at > last + 0.1) return;
+    // The 16-beat steps, and every cue between them with the energy of the step it lies in.
+    const parts = a.parts ?? [], P = a.bpm ? beatOf(a) : 0.5, inside = (at) => parts.findLast((q) => q.at <= at + 0.1), cues = (a.cues ?? []).filter((c) => c.n > 1 && !parts.some((q) => Math.abs(q.at - c.at) < 4 * P)).map((c) => ({ at: c.at, power: inside(c.at + 8 * P)?.power, was: inside(c.at - 8 * P) })).filter((c) => c.was && c.power !== undefined);
+    [...parts, ...cues].forEach((p, i) => {
+      const sec = (p.at - entered) / aRate, before = p.was ?? parts[i - 1];
+      if (!before || sec < 45 || p.at < atLeast(a, entered) || p.at > last + 0.1) return;
       const fall = before.power - p.power, peak = a.parts.some((q) => q.at >= entered - 1 && q.at < p.at && q.power > 0.9);
-      const score = (fall > 0 ? 2.2 : 3.4) * fall + (peak ? 0.4 : 0) + (before.power < 0.6 ? -0.5 : 0) + (i % 2 === 0 ? 0.2 : 0) - (a.ear ? 0.5 * Ear.sungAt(a, p.at, 8 * beatOf(a)) : 0) - 1.5 * ((sec - ideal) / ideal) ** 2;
+      const score = (fall > 0 ? 2.2 : 3.4) * fall + (peak ? 0.4 : 0) + (before.power < 0.6 ? -0.5 : 0) + (!p.was && i % 2 === 0 ? 0.2 : 0) - (a.ear ? 0.5 * Ear.sungAt(a, p.at, 8 * beatOf(a)) : 0) - (a.voice && midLine(a, p.at) ? 0.6 : 0) + 0.7 * C.cueAt(a, p.at) - (chorusNear(a, p) ? 0.7 : 0) - 1.5 * ((sec - ideal) / ideal) ** 2;
       if (!best || score > best.score) best = { at: p.at, score, exact: true, why: fall > 0.12 ? 'the energy drops there' : 'it has had its moment' };
     });
-    return best && best.at <= last + 0.1 ? best : { at: Math.min(last, Math.max(entered + 40 * aRate, Math.min(last, entered + 170 * aRate))), why: 'the track is ending' };
+    if (best) return best;
+    const end = Math.min(last, Math.max(atLeast(a, entered), entered + 40 * aRate, Math.min(last, entered + 170 * aRate))), near = (a.cues ?? []).filter((c) => c.n > 1 && c.at <= end + 0.1 && c.at > end - 16 * P && c.at >= atLeast(a, entered)).at(-1);
+    return { at: near?.at ?? end, exact: !!near, why: 'the track is ending' };
+  }
+
+  // Is the strongest part about to begin? Leaving in the eight bars before it robs the floor.
+  const chorusNear = (a, p) => a.parts.some((q) => q.at > p.at + 1 && q.at < p.at + 31 * beatOf(a) && q.power > p.power + 0.15 && q.power > 0.9);
+  // Would a cut here fall into a sung line? There is a voice before it, and it goes on right after.
+  const midLine = (t, pos) => { const before = Ear.sungAt(t, pos - 3, 3), after = Ear.sungAt(t, pos + 0.05, 0.8); return before > 0.35 && after > 0.4 * before; };
+  // How long the line goes on after `pos`, in seconds.
+  const restOfLine = (t, pos) => { let s = 0; while (s < 8 && Ear.sungAt(t, pos + s, 0.25) > 0.5) s += 0.25; return s; };
+
+  // What a mix may never do, and what it should only do when nothing else is left. Where the voice model hasn't listened,
+  // nobody can tell who sings, so those rules rest.
+  // A mix that could have been beat-matched and isn't counts as a fault of the softest kind.
+  const SOFT = ['key', 'loose', 'sound', 'tempo'];
+  function faults({ a, b, aPos, now, entered = 0, m, p, apart = 0.5, genre = 0 }) {
+    const out = [], P = C.steady(a) ? beatOf(a) : 0.5, Pb = C.steady(b) ? beatOf(b) : 0.5, fade = p.synced && (CLASSIC[p.kind] || M[p.kind]?.type === 'fade'), end = p.when + p.dur, A = (t) => aPos + (t - now), B = (t) => p.bPos + Math.max(0, t - p.bStart) * p.bRate, T = Array.from({ length: p.solo }, (_, k) => p.times[k]);
+    const look = (k) => hands(p, (k + 0.5) / p.solo), heard = { from: (h) => h.x < 0.8 && h.from.mid > -0.5, to: (h) => h.x > 0.12 && h.to.mid > -0.5 };
+    const gone = fade ? T.find((_, k) => k > 0 && !heard.from(look(k))) ?? end : ['wash', 'echo'].includes(p.kind) ? p.when + p.dur * 0.5 : end, comes = fade ? T.find((_, k) => heard.to(look(k))) ?? p.bStart : p.bStart;
+    if (a.voice && p.kind !== 'hook' && midLine(a, A(gone)) && restOfLine(a, A(gone)) > 1) out.push('cuts the singer');
+    if (b.voice && B(comes) > 1) { const before = Ear.sungAt(b, B(comes) - 0.5, 0.5), after = Ear.sungAt(b, B(comes), 3); if (after > 0.35 && before > 0.5 * after && Ear.sungAt(b, B(comes), 0.5) > 0.5) out.push('starts mid-line'); }
+    if (fade && a.voice && b.voice && p.kind !== 'hook') { let both = 0; T.forEach((t, k) => { const h = look(k); if (heard.from(h) && heard.to(h) && !(p.yield?.[k] > 0.5) && Ear.sungAt(a, A(t), P) > 0.5 && Ear.sungAt(b, B(t), P) > 0.5) both += P; }); if (both > 1) out.push('two singers'); }
+    if (a.voice && (M[p.kind]?.hand || ['sweepcut', 'drown', 'loop'].includes(p.kind))) { let n = 0; T.forEach((t) => { n += Ear.sungAt(a, A(t), P) > 0.5; }); if (n >= T.length / 2) out.push('effect over singing'); }
+    if (fade && b.voice && p.solo >= 16) { let n = 0, all = 0; T.forEach((t) => { if (t < p.when + p.dur / 2 && t >= p.bStart) { all++; n += Ear.sungAt(b, B(t), P) > 0.5; } }); if (all && n > 0.25 * all) out.push('blends under singing'); }
+    const old = C.levelAt(a, A(p.when) - 8 * P, 8 * P) || 0.5; if (C.levelAt(b, B(Math.max(comes, fade ? end - 4 * P : comes)), 4 * Pb) < 0.25 * old) out.push('comes in too quietly');
+    if (Math.abs(20 * Math.log10((C.levelAt(b, B(end), 8 * Pb) || 0.01) / old)) >= 6) out.push('loudness jump');
+    if (m.timed !== true && !m.marked && A(p.when) - entered < Math.max(45, 0.2 * a.duration) - 5) out.push('barely played');
+    if (fade && (m.clash ?? 0) > 2.5) out.push('key'); // far apart; anything closer never bothered listeners
+    if (!p.synced && !b.own && C.mates(a, b) && Math.abs(C.matchRate(a.bpm, b) - 1) <= 0.08) out.push('loose');
+    if (apart > 0.85 || genre) out.push('sound');
+    if (C.mates(a, b) && Math.abs(C.matchRate(a.bpm, b) - 1) > 0.08) out.push('tempo');
+    return out;
   }
 
   // Two drops at once: only when tempo and key agree and both tracks really have one.
@@ -144,8 +179,9 @@ function SegueBrain(C, M, Ear) {
     if (level === 'off') { band.length = 0; player = null; } else if (level === 'more' && !tidy) for (const x of ['tops', 'perc']) if (!band.includes(x) && !M[kind]?.plain) band.push(x);
     // Echoes and loops need something worth repeating, so they grab the last bar before the energy falls.
     if (kind === 'wash' && !out.marked && a.full?.length) for (let q = out.at; q > Math.max(entered + 30, out.at - 14); q -= 0.5) if (Math.min(C.loudAt(a, q, 1.5), C.loudAt(a, q + 1.5, 1.5), C.loudAt(a, q + 3, 1.5)) > 0.55) { out.at = q; break; }
+    if (!now && !out.marked && maxPlay === null) out.at = Math.max(out.at, Math.min(atLeast(a, entered), C.mixOut(a, 16, Infinity, entered)));
     const early = out.exact && !out.marked && ['echo', 'loop', 'wash', ...CUTS].includes(kind) && C.steady(a) ? (M[kind]?.beats ?? 4) * beatOf(a) : 0;
-    return { kind, chance: chance[0], exact: !!out.exact, marked: !!out.marked, longest, leave: kind === 'double' ? drop - 16 * beatOf(a) : out.at - early, why: kind === 'double' ? 'both drops land together' : out.why, drop, count, band, player, luck: Math.floor(chance[2] * 1e6), quietBand: level === 'off', clash, shift: fit.shift, synced };
+    return { kind, chance: chance[0], exact: !!out.exact, marked: !!out.marked, timed: maxPlay !== null, longest, leave: kind === 'double' ? drop - 16 * beatOf(a) : out.at - early, why: kind === 'double' ? 'both drops land together' : out.why, drop, count, band, player, luck: Math.floor(chance[2] * 1e6), quietBand: level === 'off', clash, shift: fit.shift, synced };
   }
 
   // ---------- the judge ----------
@@ -170,15 +206,17 @@ function SegueBrain(C, M, Ear) {
     return { cost: Object.keys(parts).reduce((s, k) => s + parts[k] * (taste[k] ?? 1), 0), parts };
   }
   // Drafts a few dozen complete plans and picks one of the best, never always the same one. `songs` are { t, b, level, apart }.
-  function choose(songs, base, { tries = 4, random = Math.random, taste = TASTE, heat = 0.15 } = {}) {
+  function choose(songs, base, { tries = 4, random = Math.random, taste = TASTE, heat = 0.15, strict = true } = {}) {
     const drafts = [];
     for (const s of songs) for (let i = 0; i < tries; i++) {
       const chance = [random(), random(), random()], m = nextMove({ ...base, b: s.b, levelB: s.level, chance }), aPos = m.leave - 2 * base.aRate;
       if (!(m.leave > 0)) continue;
       const p = planMove(m, { a: base.a, aPos, aRate: base.aRate, b: s.b, now: 0, lock: base.lock });
-      drafts.push({ song: s.t, chance, kind: p.kind, ...judge({ a: base.a, b: s.b, aPos, now: 0, m, p, apart: s.apart, genre: s.genre, off: Math.abs((s.level ?? 5) - base.energy) }, taste) });
+      drafts.push({ song: s.t, chance, kind: p.kind, faults: faults({ a: base.a, b: s.b, aPos, now: 0, entered: base.entered, m, p, apart: s.apart, genre: s.genre }), ...judge({ a: base.a, b: s.b, aPos, now: 0, m, p, apart: s.apart, genre: s.genre, off: Math.abs((s.level ?? 5) - base.energy) }, taste) });
     }
     if (!drafts.length) return null;
+    // Keep the drafts that break nothing. If none is left, key may give way first, then sound, then tempo, and only then the rest.
+    for (let k = 0; strict && k <= SOFT.length + 1; k++) { const least = Math.min(...drafts.map((d) => d.faults.length)), ok = drafts.filter((d) => (k > SOFT.length ? d.faults.length === least : d.faults.every((f) => SOFT.slice(0, k).includes(f)))); if (ok.length) { drafts.splice(0, drafts.length, ...ok); break; } }
     drafts.sort((x, y) => x.cost - y.cost); const w = drafts.map((d) => Math.exp((drafts[0].cost - d.cost) / heat)); let r = random() * w.reduce((s, x) => s + x, 0);
     return drafts.find((_, i) => (r -= w[i]) <= 0) ?? drafts[0];
   }
@@ -467,6 +505,6 @@ function SegueBrain(C, M, Ear) {
     const quiet = (k) => Ear.leadAt(a.ear, x.at + k * P, 4 * P) < 0.4, solo = PLAYERS[x.player]?.solo && n >= 8 && quiet(n - 8) && quiet(n - 4);
     return [...compose(x.player, H, T, 0, n, (u, k) => 0.8 * swell(u) * (quiet(k) ? 1 : 0.75), luck), ...(solo ? riff(x.player, H, T, n - 8, n, 0.75, luck) : []), ...pattern(drums, T, 0, n, (u) => 0.4 * swell(u))].sort((p, q) => p.t - q.t);
   }
-  return { PLAYERS, judge, choose, hands, sounds, duet, harmony, compose, riff, touchNotes, chant, leave, nextMove, planMove, score, pattern, touches };
+  return { PLAYERS, judge, faults, choose, hands, sounds, duet, harmony, compose, riff, touchNotes, chant, leave, nextMove, planMove, score, pattern, touches };
 }
 if (typeof module !== 'undefined') module.exports = (C) => SegueBrain(C, require('./moves.js'), require('./ear.js'));
