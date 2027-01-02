@@ -11,7 +11,7 @@ No install, no build step, no account. Your files never leave your computer.
 Clone the repo and open `index.html` in Chrome or another Chromium-based browser.
 
 ```bash
-git clone https://github.com/ljubogdan/segue.git
+git clone https://github.com/ljubogdan/mixbandit.git
 ```
 
 Drop in some audio files or import a folder. No music at hand? Click **Add demo tracks**; Mixbandit generates four of them.
