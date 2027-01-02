@@ -27,8 +27,10 @@ function draw() { const c = CLIPS[at], v = votes[c.id]; $('like').setAttribute('
 function show(i) {
   at = i; $('play').pause(); const end = at >= CLIPS.length; $('ask').hidden = end; $('end').hidden = !end;
   if (end) { $('text').value = CLIPS.filter((c) => votes[c.id]).map((c) => `${c.id} ${votes[c.id].like === null ? 'unsure' : votes[c.id].like ? 'like' : 'dislike'}${votes[c.id].why?.length ? ': ' + votes[c.id].why.join(', ') : ''}`).join('\n'); return; }
-  const c = CLIPS[at]; $('count').textContent = `Mix ${at + 1} of ${CLIPS.length}`; $('when').textContent = `The mix starts at ${clock(c.mix)}.`; $('play').src = 'data:audio/mp4;base64,' + c.audio; draw();
+  const c = CLIPS[at]; $('count').textContent = `Mix ${at + 1} of ${CLIPS.length}`; $('when').textContent = `The mix starts at ${clock(c.mix)}.`; $('play').src = 'data:audio/webm;base64,' + c.audio; draw();
 }
+// Chrome's recordings don't say how long they are. Jumping far past the end makes it find out, so the seek bar works.
+$('play').onloadedmetadata = (e) => { const a = e.target; if (a.duration !== Infinity) return; a.ondurationchange = () => { if (a.duration === Infinity) return; a.ondurationchange = null; a.currentTime = 0; }; a.currentTime = 1e9; };
 $('why').append(...WHY.map((w) => { const b = document.createElement('button'); b.textContent = w; b.onclick = () => { const v = votes[CLIPS[at].id], l = (v.why ??= []); l.includes(w) ? l.splice(l.indexOf(w), 1) : l.push(w); keep(); draw(); }; return b; }));
 $('like').onclick = () => { votes[CLIPS[at].id] = { like: true }; keep(); draw(); }; $('unsure').onclick = () => { votes[CLIPS[at].id] = { like: null }; keep(); draw(); }; $('dislike').onclick = () => { if (votes[CLIPS[at].id]?.like !== false) votes[CLIPS[at].id] = { like: false, why: [] }; keep(); draw(); };
 $('next').onclick = () => show(at + 1); $('back').onclick = () => show(at - 1); $('again').onclick = () => show(CLIPS.length - 1); $('copy').onclick = async () => { $('text').select(); await navigator.clipboard.writeText($('text').value).catch(() => document.execCommand('copy')); $('copy').textContent = 'Copied'; };

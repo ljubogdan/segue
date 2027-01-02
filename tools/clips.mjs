@@ -1,9 +1,9 @@
 // Makes short clips of real mixes for a blind vote, half planned the old way and half by the judge.
-//   node tools/clips.mjs ../segue-songs ../segue-clips        writes vote.html (to listen and vote, also on a phone) and key.json (who planned what)
+//   node tools/clips.mjs ../segue-songs ../segue-clips        writes vote.html (to listen and vote in Chrome) and key.json (who planned what)
 //   node tools/clips.mjs --score votes.txt ../segue-clips     counts the votes copied from the page
 //   N=12 SONGS=40 SEED=1 LANES=2 change how many clips, songs to choose from, the draw, and how many are recorded at once.
-// Needs Chrome, ffmpeg and net/ (tools/get-models.sh beat). Keep the clips private: the songs belong to somebody.
-import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs'; import http from 'node:http'; import os from 'node:os'; import path from 'node:path';
+// Needs Chrome and net/ (tools/get-models.sh beat). Keep the clips private: the songs belong to somebody.
+import { spawn } from 'node:child_process'; import fs from 'node:fs'; import http from 'node:http'; import os from 'node:os'; import path from 'node:path';
 const score = process.argv[2] === '--score', [inn = '../segue-songs', out = '../segue-clips'] = process.argv.slice(score ? 3 : 2), ROOT = path.join(import.meta.dirname, '..'), env = (k, d) => +(process.env[k] ?? d);
 if (score) {
   const key = JSON.parse(fs.readFileSync(path.join(out, 'key.json'))), sum = {}, why = {}; let n = 0, unsure = 0;
@@ -39,8 +39,7 @@ try {
   const one = async (j) => { for (;;) try { const c = await page(clip(j.from, j.planner, j.s)); if (c.gaps && j.tries++ < 2) { console.log(`  the sound broke up at ${c.breaks.map(([t, n]) => `${t} s (${n})`).join(', ')}; the ${c.kind} ran from ${c.at.toFixed(1)} to ${(c.at + c.dur).toFixed(1)}. Again.`); continue; } return { ...c, planner: j.planner }; } catch (e) { console.log(`  left out: ${e.message}`); return null; } };
   for (let i = 0; i < N / 2; i++) jobs.push(pair()); await Promise.all(Array.from({ length: LANES }, async () => { while (jobs.length) { const p = jobs.shift(); if (!p) continue; const a = await one(p[0]), b = a && await one(p[1]); if (a && b) { made.push(a, b); console.log(`  ${made.length} of ${N}`); } else jobs.push(pair()); } }));
   fs.mkdirSync(out, { recursive: true }); const key = {}, clips = []; for (const c of made.map((c) => [rnd(), c]).sort((a, b) => a[0] - b[0]).map(([, c]) => c)) {
-    const cid = Math.floor(rnd() * 36 ** 6).toString(36).padStart(6, '0'), raw = path.join(dir, cid + '.webm'), m4a = path.join(dir, cid + '.m4a'); fs.writeFileSync(raw, Buffer.from(c.audio, 'base64')); execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-c:a', 'aac', '-b:a', '112k', '-movflags', '+faststart', m4a]);
-    const { audio, ...rest } = c; key[cid] = rest; clips.push({ id: cid, mix: Math.max(0, Math.round(c.at)), audio: fs.readFileSync(m4a).toString('base64') });
+    const cid = Math.floor(rnd() * 36 ** 6).toString(36).padStart(6, '0'), { audio, ...rest } = c; key[cid] = rest; clips.push({ id: cid, mix: Math.max(0, Math.round(c.at)), audio });
   }
   fs.writeFileSync(path.join(out, 'key.json'), JSON.stringify(key, null, 1)); fs.writeFileSync(path.join(out, 'vote.html'), fs.readFileSync(path.join(ROOT, 'tools/vote.html'), 'utf8').replace('/*CLIPS*/[]', () => JSON.stringify(clips)));
   console.log(`${clips.length} clips in ${path.join(out, 'vote.html')}, ${(fs.statSync(path.join(out, 'vote.html')).size / 1e6).toFixed(0)} MB. ${made.filter((c) => c.gaps).length} with a break in the sound.`); ok = clips.length === N;
