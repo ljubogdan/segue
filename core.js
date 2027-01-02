@@ -192,6 +192,7 @@ function DJCore() {
     const per = downs.slice(1).map((d, i) => Math.round((d - downs[i]) / P)), count = {}; for (const n of per) if (n > 0 && n < 13) count[n] = (count[n] ?? 0) + 1;
     const usual = +(Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 4), share = (count[usual] ?? 0) / Math.max(1, per.length), vote = [0, 0, 0, 0]; t.meter = (usual === 3 || usual === 6) && share > 0.7 ? 3 : share < 0.5 ? 0 : 4; // 0: it can't tell
     for (const d of downs) vote[((Math.round((d - t.anchor) / P) % 4) + 4) % 4]++;
+    if (t.meter === 3) { const w = [0, 0, 0]; for (const d of downs) w[((Math.round((d - t.anchor) / P) % 3) + 3) % 3]++; t.three = w.indexOf(Math.max(...w)); } // bar one in a waltz
     if (t.turns && !same) t.turns = null;
     const e = t.turns ?? [0, 0, 0, 0], top = Math.max(1e-9, ...e); if (k > 1) for (let i = 0; i < 4; i++) vote[i] += 0.3 * downs.length * e[i] / top; // half tempo: two beats tie, harmony breaks it
     t.down = vote.indexOf(Math.max(...vote)); t.confidence = Math.max(t.confidence, fits > 0.8 ? 3 : 0); t.sure = fits; t.net = true;

@@ -149,7 +149,8 @@ function SegueBrain(C, M, Ear) {
     }
     // Moves the listener switched off, and those that take too long. Echo and wash always stay, so there is a way out at any tempo.
     const lasts = (k) => M[k]?.beats ?? { double: 32, bridge: 24 }[k] ?? 0;
-    for (const k in options) if (!['echo', 'wash'].includes(k) && (ban.includes(k) || (longest && lasts(k) > longest))) delete options[k];
+    const three = a.meter === 3 || b.meter === 3, fours = (k) => k === 'bridge' || k === 'loop' || M[k]?.star || M[k]?.drums || M[k]?.gate; // the band and the gates count in fours
+    for (const k in options) if (!['echo', 'wash'].includes(k) && ((three && fours(k)) || ban.includes(k) || (longest && lasts(k) > longest))) delete options[k];
     // Two singers need a mix that keeps them apart, and a cut needs a reason: an ending here and a strong start there.
     const P = both ? beatOf(a) : 0.5, sing = both && a.ear && b.ear ? Math.min(Ear.sungAt(a, out.at, 24 * P), Ear.sungAt(b, Math.max(0, b.drop - 24 * beatOf(b)), 24 * beatOf(b))) : 0;
     const strong = !b.full?.length || C.loudAt(b, landing(b), 6) > 0.65, reason = strong && (out.exact || now || maxPlay !== null);
@@ -176,7 +177,7 @@ function SegueBrain(C, M, Ear) {
     const star = M[kind]?.star, cast = Object.keys(PLAYERS).filter((k) => !PLAYERS[k].own && heat >= PLAYERS[k].energy[0] && heat <= PLAYERS[k].energy[1] && !lately.slice(-2).includes(k)), often = { club: 0.35, wild: 0.45, clean: 0.3 }[style] ?? 0.35;
     let player = PLAYERS[star] ? star : null;
     if (!player && tune && !M[kind]?.plain && (level === 'more' || (chance[1] * 5.31 + chance[0]) % 1 < often)) player = tidy ? 'strings' : cast[Math.floor(((chance[2] * 3.17 + chance[0] * 1.7) % 1) * cast.length)] ?? null;
-    if (level === 'off') { band.length = 0; player = null; } else if (level === 'more' && !tidy) for (const x of ['tops', 'perc']) if (!band.includes(x) && !M[kind]?.plain) band.push(x);
+    if (level === 'off' || three) { band.length = 0; player = null; } else if (level === 'more' && !tidy) for (const x of ['tops', 'perc']) if (!band.includes(x) && !M[kind]?.plain) band.push(x);
     // Echoes and loops need something worth repeating, so they grab the last bar before the energy falls.
     if (kind === 'wash' && !out.marked && a.full?.length) for (let q = out.at; q > Math.max(entered + 30, out.at - 14); q -= 0.5) if (Math.min(C.loudAt(a, q, 1.5), C.loudAt(a, q + 1.5, 1.5), C.loudAt(a, q + 3, 1.5)) > 0.55) { out.at = q; break; }
     if (!now && !out.marked && maxPlay === null) out.at = Math.max(out.at, Math.min(atLeast(a, entered), C.mixOut(a, 16, Infinity, entered)));
@@ -252,6 +253,10 @@ function SegueBrain(C, M, Ear) {
   function planMove(m, o) { const p = tuneIn(rehearse(lock(fill(dropEarly(timing(m, o), o), o.a, o.aPos, o.aRate, o.b, o.now), o), o), m, o); return p.fit < 0.2 && ['blend', 'filter', 'double', ...FADES].includes(p.kind) ? tuneIn(timing({ ...m, kind: 'wash' }, o), m, o) : p; } // rhythms that fight are kept apart
   // Put the new track where its accents really meet the old one's.
   function lock(plan, { a, aPos, aRate, b, now }) {
+    if (a.meter === 3 && b.meter === 3 && plan.synced && a.three !== undefined && b.three !== undefined && !b.marked) { // two waltzes: bar one on bar one
+      const beat = (t, pos) => Math.round((pos - t.anchor) / beatOf(t)) - t.three, off = (((beat(a, aPos + (plan.bStart - now) * aRate) - beat(b, plan.bPos)) % 3) + 3) % 3;
+      return { ...plan, bPos: plan.bPos + (off === 2 && plan.bPos > beatOf(b) ? -1 : off) * beatOf(b), moved: 0 };
+    }
     if (b.marked || !plan.synced || !a.low || !b.low || !a.high || !b.high) return plan;
     const bar = 4 * beatOf(a), from = aPos + (plan.bStart - now) * aRate, g = C.lockGrooves(a, Math.max(0, from - 8 * bar), b, plan.bPos + 32 * beatOf(b) < b.duration - 1 ? plan.bPos : Math.max(0, plan.bPos - 32 * beatOf(b)));
     let bPos = plan.bPos + g.steps * beatOf(b) / 4; if (bPos < 0) bPos += 4 * beatOf(b);
@@ -468,7 +473,7 @@ function SegueBrain(C, M, Ear) {
   // While a track plays on its own the band sits in now and then: a riser and a fill into its drops, hand drums where it
   // sounds thin, a player who comps where nobody sings, and short answers in the gaps between the lines.
   function touches(a, entered, until, style, chance = 0.5, { level = 'auto', lately = [], tuned = true } = {}) {
-    if (style === 'clean' || level === 'off' || !C.steady(a)) return [];
+    if (style === 'clean' || level === 'off' || !C.steady(a) || a.meter === 3) return [];
     const P = beatOf(a), out = [], rnd = dice(Math.floor(chance * 1e6) + 3), more = level === 'more' || style === 'wild', inside = (a.parts ?? []).filter((p) => p.at > entered + 12 * P && p.at < until - 12 * P);
     const free = (at, beats, room = 4) => !out.some((x) => x.at < at + (beats + room) * P && x.at + (x.beats + room) * P > at);
     for (const p of inside) if (lift(a, p.at) > 0.25 && p.power > 0.8) out.push({ at: p.at - 8 * P, beats: 8, kind: 'lift' });

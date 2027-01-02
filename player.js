@@ -144,7 +144,8 @@ function SeguePlayer() {
         const { at, rate } = this.rates.shift(), v = this.now;
         if (v) { v.pos += (rate - v.rate) * (v.time - Math.max(at, v.start)); v.rate = rate; }
       }
-      this.voices = this.voices.filter((v) => { const alive = v.render(out, currentFrame, n); if (!alive && v === this.now) this.port.postMessage({ ended: v.id }); return alive; });
+      // Nothing new is created here: 375 blocks a second would leave garbage, and clearing it can cost a block its deadline.
+      for (let i = 0; i < this.voices.length; i++) { const v = this.voices[i]; if (v.render(out, currentFrame, n)) continue; if (v === this.now) this.port.postMessage({ ended: v.id }); this.voices.splice(i--, 1); }
       if (this.hand && this.now) this.hand.end = Math.min(this.hand.end, this.now.stop + ms(3)); // it stops when the track does
       if (this.hand && !this.hand.render(out, currentFrame, n)) this.hand = null;
       // Copies go out in small pieces: a long one would take more time than a block lasts and be heard as a gap.

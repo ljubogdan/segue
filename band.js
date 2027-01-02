@@ -113,7 +113,7 @@ function SegueStage() {
         const L = x.ch[0], R = x.ch[1] ?? L, from = Math.max(0, x.at - now), to = Math.min(n, x.at + L.length - now), late = x.late ??= now > x.at ? now : -1e9; // a piece that arrives late starts softly
         for (let i = from; i < to; i++) { const k = now + i - x.at, g = x.gain * x.fade * Math.min(1, (now + i - late) / 200); out[0][i] += L[k] * g; out[1][i] += R[k] * g; x.fade *= x.step; }
       }
-      if (this.list.length) this.list = this.list.filter((x) => x.at + x.ch[0].length > now + n && x.fade > 1e-4);
+      for (let i = this.list.length - 1; i >= 0; i--) { const x = this.list[i]; if (x.at + x.ch[0].length <= now + n || x.fade <= 1e-4) this.list.splice(i, 1); }
       return true;
     }
   };

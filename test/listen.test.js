@@ -26,3 +26,7 @@ test('singing from the voice model replaces the guess, beat by beat', () => {
   const t = { ear }; assert.ok(Ear.sungAt(t, 15, 2) > 0.8, 'without the model the guess stands'); t.voice = Ear.voice(ear, share, hop); assert.equal(t.voice.length, 40);
   assert.ok(Ear.sungAt(t, 6, 3) > 0.9 && Ear.sungAt(t, 1, 3) < 0.1 && Ear.sungAt(t, 12, 5) < 0.1); assert.ok(Ear.leadAt(ear, 15, 2) > 0.8);
 });
+test('two waltzes meet bar one on bar one, and the band stays out', () => {
+  const w = (off, one) => C.settle(song, [heard(30, { bar: 3, one, off })]), a = w(0, 1), b = w(0, 2); assert.equal(a.meter, 3); assert.notEqual(a.three, b.three);
+  const beat = (t, pos) => (pos - t.anchor) * t.bpm / 60 - t.three; for (let i = 0; i < 40; i++) { const m = Brain.nextMove({ a, b, entered: a.in, style: 'wild', band: 'more', chance: [(i * 0.37) % 1, (i * 0.61) % 1, (i * 0.83) % 1] }), p = Brain.planMove(m, { a, aPos: m.leave - 2, aRate: 1, b, now: 0, lock: true }); assert.ok(!m.band.length && !m.player, 'band in ' + m.kind); if (!p.synced || p.kind === 'echo' || p.kind === 'wash') continue; const d = beat(a, m.leave - 2 + p.bStart) - beat(b, p.bPos); assert.ok(Math.abs(d - 3 * Math.round(d / 3)) < 0.1, p.kind + ' is off by ' + d); }
+});
