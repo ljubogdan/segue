@@ -1080,8 +1080,9 @@ function overview(d, now) {
   if (auto && !mix && d.playing && plan?.a === t && Number.isFinite(plan.leave)) { g.fillStyle = '#5ad17a'; g.fillRect(X(plan.leave) - 1, 0, 2, h); } // where Automix plans to leave
   g.fillStyle = '#fff'; g.fillRect(pos - 1, 0, 2, h);
 }
+let frame = 0;
 function paint() {
-  requestAnimationFrame(paint);
+  requestAnimationFrame(paint); frame++;
   const [g, w, h] = fit($('waves')), H = h / 2, heard = evenTime() - Math.min(0.3, ctx.outputLatency || 0) / 2;
   g.clearRect(0, 0, w, h);
   decks.forEach((d, i) => {
@@ -1090,7 +1091,7 @@ function paint() {
     write(u.bpm, d.bpm ? d.bpm.toFixed(2) : t ? 'Free' : ''); write(u.key, t ? C.keyName(t.key && { ...t.key, root: (t.key.root + d.shift + 12) % 12 }) + (d.shift ? ` (${d.shift > 0 ? '+' : '−'}${Math.abs(d.shift)})` : '') : '');
     write(u.left, d.buffer ? `-${fmt((d.buffer.duration - pos) / d.rate)}` : ''); write(u.time, d.buffer ? fmt(pos) : d.loading ? 'Loading' : '');
     write(u.pct, `${d.rate >= 1 ? '+' : '−'}${Math.abs((d.rate - 1) * 100).toFixed(1)}%`);
-    overview(d, pos);
+    if (frame % 6 === i || d.holding || d.cacheOf !== t) overview(d, pos); // its needle creeps, so ten times a second will do
     if (!t?.full) return;
     const px = w / SPAN / d.rate, X = (s) => w / 2 + (s - pos) * px;
     if (d.loop) { g.fillStyle = '#ffffff26'; g.fillRect(X(d.loop.from), y, (d.loop.to - d.loop.from) * px, H); }
