@@ -1,8 +1,8 @@
-# Segue
+# Mixbandit
 
-An auto DJ and two-deck mixer that runs entirely in your browser. Load your music, press **Automix**, and Segue picks the next track, matches the beats and works the mixer. Grab any control whenever you want to take over.
+An auto DJ and two-deck mixer that runs entirely in your browser. Load your music, press **Automix**, and Mixbandit picks the next track, matches the beats and works the mixer. Grab any control whenever you want to take over.
 
-![Segue mixing two tracks](docs/screenshot.png)
+![Mixbandit mixing two tracks](docs/screenshot.png)
 
 No install, no build step, no account. Your files never leave your computer.
 
@@ -14,7 +14,7 @@ Clone the repo and open `index.html` in Chrome or another Chromium-based browser
 git clone https://github.com/ljubogdan/segue.git
 ```
 
-Drop in some audio files or import a folder. No music at hand? Click **Add demo tracks**; Segue generates four of them.
+Drop in some audio files or import a folder. No music at hand? Click **Add demo tracks**; Mixbandit generates four of them.
 
 ## What Automix does
 
@@ -33,7 +33,7 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
   - *Drum bridge*: drums carry the floor from one tempo to another.
   - *Cuts*: backspin, brake, scratch, chirp, reverse, slam, snare roll, a beat of silence, dub echo and more.
 
-- **A band that listens**: bass, hand drums, guitar, piano and strings, all made in code. Segue hears the chord on every beat and how the track is tuned, so the players follow the song. They accompany a mix, take short solos where nobody sings, answer the singer between lines, and play the drum pattern that suits the groove. Where the chords aren't clear, they leave the melody alone. *Style* and *Band* set how much of it you hear.
+- **A band that listens**: bass, hand drums, guitar, piano and strings, all made in code. Mixbandit hears the chord on every beat and how the track is tuned, so the players follow the song. They accompany a mix, take short solos where nobody sings, answer the singer between lines, and play the drum pattern that suits the groove. Where the chords aren't clear, they leave the melody alone. *Style* and *Band* set how much of it you hear.
 - **No holes, no shouting matches**: every mix is rehearsed in advance, beat by beat. Where a recipe would empty the floor it is played with a lighter hand, where both songs go quiet the band carries on, and where both sing one steps back. The old song sinks a step at a time, measured in decibels as the ear hears it, and is still there through the change. Cuts wait for the end of a line and land on a strong part.
 - **Smooth joints**: the two grooves are compared and locked accent to accent, keys are matched by moving a track by a semitone, tempos meet half way before the mix, voices trade places instead of singing over each other, loudness is evened out, and live drummers are followed beat by beat.
 
@@ -42,7 +42,7 @@ Drop in some audio files or import a folder. No music at hand? Click **Add demo 
 - **Three modes**: *Listen* plays full songs with soft transitions and no band, *Party* goes for the best parts, *Show* adds more tricks and more band. *DJ settings* has every detail.
 - **Mix in and Mix out flags**: drag them on a deck's overview, and Automix comes in and leaves exactly there. Double-click gives a flag back to the DJ.
 - **Choose the moves**: switch off drops, effects, cuts, the band or borrowed words, set the longest transition, or keep every song at its own tempo.
-- **Not this one** picks another song. **Like**, **Dislike** and **Never these two** appear after each mix; once there are enough votes, and only if they help, Segue follows your taste.
+- **Not this one** picks another song. **Like**, **Dislike** and **Never these two** appear after each mix; once there are enough votes, and only if they help, Mixbandit follows your taste.
 
 ## What you can do by hand
 
@@ -74,7 +74,7 @@ Shift-click a hot cue to clear it. Double-click a knob or fader to reset it.
 
 ## Limits
 
-- Segue plays local, DRM-free files your browser can decode: MP3, FLAC, M4A (AAC and Apple Lossless), OGG, Opus and WAV. Copy-protected files, such as old iTunes purchases or streaming downloads, don't work. It does not work with streaming services. Spotify, for one, [doesn't allow apps to mix its tracks](https://developer.spotify.com/policy).
+- Mixbandit plays local, DRM-free files your browser can decode: MP3, FLAC, M4A (AAC and Apple Lossless), OGG, Opus and WAV. Copy-protected files, such as old iTunes purchases or streaming downloads, don't work. It does not work with streaming services. Spotify, for one, [doesn't allow apps to mix its tracks](https://developer.spotify.com/policy).
 - Automix changes tempo by up to 8%. Beyond that it echoes out instead.
 - Beat detection can land on the wrong beat, most often in half-time trap. The Grid pads fix that, and the listening models make it rarer.
 - Beat detection assumes a steady tempo. Live recordings and tracks that change tempo may be mixed without beat matching.
@@ -95,14 +95,14 @@ npm test
 
 ### Listening models
 
-Two small neural networks can go over the library a second time: one finds the tempo and the first beat of the bar more reliably, the other hears where somebody sings. Segue works without them. They run only when the page comes from a web server, and your music still never leaves the computer:
+Two small neural networks can go over the library a second time: one finds the tempo and the first beat of the bar more reliably, the other hears where somebody sings. Mixbandit works without them. They run only when the page comes from a web server, and your music still never leaves the computer:
 
 ```bash
 tools/get-models.sh all        # into net/: Beat This! (MIT), Spleeter (MIT) and ONNX Runtime Web (MIT)
 python3 -m http.server         # then open http://localhost:8000
 ```
 
-From a web server, Segue also keeps itself on the computer, so it opens without internet the next time. The switches are in *DJ settings*. `node tools/bench.mjs ../segue-songs --net` measures the result on free test songs, which `tools/get-songs.sh` fetches.
+From a web server, Mixbandit also keeps itself on the computer, so it opens without internet the next time. The switches are in *DJ settings*. `node tools/bench.mjs ../segue-songs --net` measures the result on free test songs, which `tools/get-songs.sh` fetches.
 
 ## License
 

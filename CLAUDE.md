@@ -1,4 +1,4 @@
-# Segue: rules for every session
+# Mixbandit: rules for every session
 
 The sections named below are in `PLAN.md`, which stays out of the repo.
 
@@ -6,7 +6,7 @@ The sections named below are in `PLAN.md`, which stays out of the repo.
 - **Stay light.** The limits in section 6 are hard.
 - **Music never leaves the computer.** No analytics, no accounts.
 - **No new transitions.** The book has nearly sixty. The problem is where and when they start.
-- **Use only what section 7 allows.** Several popular audio models don't allow commercial use, which doesn't fit Segue's open license.
+- **Use only what section 7 allows.** Several popular audio models don't allow commercial use, which doesn't fit Mixbandit's open license.
 - **Never claim that something sounds good.** Say what you measured, then ask for his ears.
 - **One branch per phase, small commits.** Run `npm test` before each commit and the whole `npm run test:browser` (about 30 minutes) before a phase ends.
 - **Don't push to main, publish, post or rename anything without his yes.**

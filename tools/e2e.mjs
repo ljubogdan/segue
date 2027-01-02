@@ -49,8 +49,8 @@ const HELPERS = `
 const SONGS = process.env.SONGS ?? path.join(ROOT, '../segue-songs'), FIVE = ['hedgewars_hw/share/hedgewars/Data/Music/pirate.ogg', 'rankedplay_bgm.ogg', 'ice_music.ogg', 'Jameson-Hangin.mp3', 'tropicalbreeze.ogg'];
 const TRUTH = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/bench-truth.json'))), five = FIVE.map((n) => TRUTH.find(([f]) => f.endsWith(path.basename(n)))).filter((r) => r && fs.existsSync(path.join(SONGS, r[0])));
 const ONLINE = { beat: fs.existsSync(path.join(ROOT, 'net/beat_this_small.onnx')) && five.length === 5, voice: fs.existsSync(path.join(ROOT, 'net/vocals.fp16.onnx')) && five.length === 5 };
-// How heavy Segue is. These run alone, because they count the whole browser. Nothing here needs a fast computer, only a quiet one.
-// The first Segue takes 31% of a core and 460 MB with these uncompressed songs; 40% and 80 MB more is the limit
+// How heavy Mixbandit is. These run alone, because they count the whole browser. Nothing here needs a fast computer, only a quiet one.
+// The first Mixbandit takes 31% of a core and 460 MB with these uncompressed songs; 40% and 80 MB more is the limit
 // on such a machine. The same machine is up to half slower at times, so the check allows 55%: run the original next to it when in doubt.
 const WEIGHT = `
     const load = async (i, d) => { await loadTo(d, tracks[i]); d.play(undefined, 20); }, gaps = async () => { let n = 0; for (const d of decks) { await truth(d); n += (lastTruth.repeats ?? 0) + (lastTruth.skips ?? 0); } return n; };
@@ -242,7 +242,7 @@ try {
   const ws = new WebSocket((await (await fetch(`${base}/json/version`)).json()).webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
   let id = 0; const wait = new Map(), thrown = {};
   ws.onmessage = (m) => { const d = JSON.parse(m.data); wait.get(d.id)?.(d.result ?? d); if (d.method === 'Runtime.exceptionThrown') (thrown[d.sessionId] ??= []).push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text); if (d.method === 'Runtime.bindingCalled') cmd('Runtime.evaluate', { expression: `rssReply(${rss()}, ${cpu()}, ${rss(true)})` }, d.sessionId); };
-  // Memory of all our Chrome processes, in MB, with what they share counted once (Linux only). `tab`: only the heaviest tab, which is Segue with its workers.
+  // Memory of all our Chrome processes, in MB, with what they share counted once (Linux only). `tab`: only the heaviest tab, which is Mixbandit with its workers.
   const rss = (tab) => { try { let kb = 0; for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p)) { try { if (fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(dir)) { const v = +/^Pss:\s+(\d+)/m.exec(fs.readFileSync(`/proc/${p}/smaps_rollup`, 'utf8'))?.[1] || 0; kb = tab ? Math.max(kb, /type=renderer/.test(fs.readFileSync(`/proc/${p}/cmdline`, 'utf8')) ? v : 0) : kb + v; } } catch { /* it just exited */ } } return Math.round(kb / 1024); } catch { return 0; } };
   // Processor time they have used, in seconds.
   const cpu = () => { let ticks = 0; try { for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p)) { try { if (fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(dir)) { const f = fs.readFileSync(`/proc/${p}/stat`, 'utf8').split(') ')[1].split(' '); ticks += +f[11] + +f[12]; } } catch { /* it just exited */ } } } catch { /* not Linux */ } return ticks / 100; };

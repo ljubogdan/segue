@@ -1,5 +1,5 @@
 // The worker that runs the listening models, one kind at a time: 'beat' or 'voice', taken from its name.
-// It only exists when Segue comes from a web server that also has net/ (see tools/get-models.sh).
+// It only exists when Mixbandit comes from a web server that also has net/ (see tools/get-models.sh).
 importScripts('net/ort.wasm.min.js', name === 'voice' ? 'voicenet.js' : 'beatnet.js');
 ort.env.wasm.wasmPaths = new URL('net/', location.href).href; ort.env.wasm.numThreads = 1; // more threads need headers that a plain web server doesn't send
 const open = (file) => ort.InferenceSession.create(new URL(`net/${file}.onnx`, location.href).href, { executionProviders: ['wasm'] });

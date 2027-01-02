@@ -1,4 +1,4 @@
-// Beat This! (JKU Linz, ISMIR 2024, MIT) for Segue: log-mel front end, chunked inference, peaks.
+// Beat This! (JKU Linz, ISMIR 2024, MIT) for Mixbandit: log-mel front end, chunked inference, peaks.
 // Returns beats and downbeats in seconds, 20 ms steps. Needs onnxruntime-web and the 10 MB small model.
 // LEN is how many 20 ms frames it hears at once. 750 (15 s) needs about 300 MB while it runs; 1500 needs 750 MB for one more song in fifty.
 function SegueBeatNet(ort, session, LEN = 750) {

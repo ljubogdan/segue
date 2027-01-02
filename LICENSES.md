@@ -1,6 +1,6 @@
-# What Segue is built on
+# What Mixbandit is built on
 
-Segue itself is under the [MIT license](LICENSE). The app needs nothing else. The optional listening models, which `tools/get-models.sh` fetches into `net/`, belong to these people:
+Mixbandit itself is under the [MIT license](LICENSE). The app needs nothing else. The optional listening models, which `tools/get-models.sh` fetches into `net/`, belong to these people:
 
 | Part | Files | From | License |
 | --- | --- | --- | --- |

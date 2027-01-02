@@ -10,6 +10,7 @@ master.connect(limiter);
 const playerUrl = 'data:text/javascript,' + encodeURIComponent(`registerProcessor('segue', (${SeguePlayer})());registerProcessor('segue-stage', (${SegueStage})())`), ready = ctx.audioWorklet.addModule(playerUrl);
 const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, 0.012);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+// Mixbandit was called Segue at first. What it stores keeps that name, so nobody loses a library.
 const settings = (() => { try { return JSON.parse(localStorage.segue ?? '{}') ?? {}; } catch { return {}; } })();
 const remember = (k, v) => { settings[k] = v; try { localStorage.segue = JSON.stringify(settings); } catch { /* private window */ } };
 const evenly = (i) => clamp(0.22 / (i.volume || i.loud || 0.22), 0.3, 2.5); // the gain that makes every track equally loud to the ear
@@ -49,7 +50,7 @@ function toggleRec() {
   const type = ['audio/webm;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
   rec.on = new MediaRecorder(rec.node.stream, { mimeType: type, audioBitsPerSecond: 256000 }); rec.chunks = []; rec.at = Date.now();
   rec.on.ondataavailable = (e) => rec.chunks.push(e.data);
-  rec.on.onstop = () => { rec.on = null; save(new Blob(rec.chunks, { type }), `Segue ${stamp(rec.at)}.${type.includes('webm') ? 'webm' : 'm4a'}`); say('Recording saved to your downloads.'); };
+  rec.on.onstop = () => { rec.on = null; save(new Blob(rec.chunks, { type }), `Mixbandit ${stamp(rec.at)}.${type.includes('webm') ? 'webm' : 'm4a'}`); say('Recording saved to your downloads.'); };
   rec.on.start(1000);
 }
 
@@ -583,7 +584,7 @@ function addFiles(items) { // files, or { file, handle, root }
     const id = `${x.file.name}|${x.file.size}`, known = tracks.find((t) => t.id === id);
     if (known) { Object.assign(known, x); known.bad = false; if (known.info && x.handle) persist(known); } else addTrack({ id, ...nameOf(x.file.name), ...x });
   }
-  if (!ok.length) say('No audio files found. Segue plays MP3, FLAC, M4A, OGG, Opus and WAV.', true);
+  if (!ok.length) say('No audio files found. Mixbandit plays MP3, FLAC, M4A, OGG, Opus and WAV.', true);
   renderList(); scan();
 }
 async function* walk(dir) { for await (const h of dir.values()) if (h.kind === 'directory') yield* walk(h); else if (isAudio({ name: h.name })) yield h; }
@@ -978,7 +979,7 @@ $('addfiles').onclick = () => pick('files'); $('addfolder').onclick = () => pick
 $('reconnect').onclick = reconnect; $('remove').onclick = () => remove(selected); $('rec').onclick = toggleRec;
 $('tracklist').onclick = () => {
   const zero = rec.at && log.some((x) => x.at >= rec.at) ? rec.at : log[0].at;
-  save(new Blob([log.filter((x) => x.at >= zero || x === log[0]).map((x) => `${fmt(Math.max(0, x.at - zero) / 1000)}  ${x.t.artist ? x.t.artist + ' - ' : ''}${x.t.title}`).join('\n') + '\n'], { type: 'text/plain' }), `Segue ${stamp(zero)} tracklist.txt`);
+  save(new Blob([log.filter((x) => x.at >= zero || x === log[0]).map((x) => `${fmt(Math.max(0, x.at - zero) / 1000)}  ${x.t.artist ? x.t.artist + ' - ' : ''}${x.t.title}`).join('\n') + '\n'], { type: 'text/plain' }), `Mixbandit ${stamp(zero)} tracklist.txt`);
 };
 // Three ways to listen. Each sets a few things at once; changing one of them by hand leaves the modes.
 const MODE = { listen: { maxplay: '0', style: 'clean', band: 'off', enter: 'start' }, party: { maxplay: 'auto', style: 'club', band: 'auto', enter: 'best' }, show: { maxplay: 'auto', style: 'wild', band: 'more', enter: 'best' } };
@@ -991,7 +992,7 @@ showMode();
 document.querySelector('.scroll').addEventListener('scroll', renderList, { passive: true }); addEventListener('resize', renderList);
 // Headphone settings
 $('refresh').onclick = refresh;
-$('clear').onclick = () => { $('clearnote').textContent = `This removes ${tracks.length === 1 ? 'the one track' : `all ${tracks.length} tracks`} from Segue, with hot cues, grid fixes and analysis. Your music files stay where they are.`; $('clearbox').showModal(); };
+$('clear').onclick = () => { $('clearnote').textContent = `This removes ${tracks.length === 1 ? 'the one track' : `all ${tracks.length} tracks`} from Mixbandit, with hot cues, grid fixes and analysis. Your music files stay where they are.`; $('clearbox').showModal(); };
 $('clearbox').onclose = () => { if ($('clearbox').returnValue === 'clear') clearAll(); $('clearbox').returnValue = ''; };
 $('djbtn').onclick = () => $('dj').showModal();
 $('audiobtn').onclick = () => $('audio').showModal();
@@ -1005,7 +1006,7 @@ $('output').onchange = async () => { await setPhones($('output').value); $('outp
 $('cuelevel').oninput = (e) => glide(phones.sum.gain, +e.target.value); $('cuemix').oninput = (e) => { glide(phones.mix.gain, +e.target.value); glide(phones.cue.gain, 1 - e.target.value); };
 listOutputs();
 for (const id of ['files', 'folder']) $(id).onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
-$('adddemo').onclick = () => { C.DEMOS.forEach((d, i) => addTrack({ title: d.name, artist: 'Segue demo', demo: i })); $('adddemo').hidden = true; renderList(); scan(); };
+$('adddemo').onclick = () => { C.DEMOS.forEach((d, i) => addTrack({ title: d.name, artist: 'Mixbandit demo', demo: i })); $('adddemo').hidden = true; renderList(); scan(); };
 $('find').oninput = renderList;
 document.querySelectorAll('nav [data-view]').forEach((b) => { b.onclick = () => { view = b.dataset.view; renderList(); }; });
 addEventListener('dragover', (e) => { if (!dragged) { e.preventDefault(); document.body.classList.add('drop'); } });

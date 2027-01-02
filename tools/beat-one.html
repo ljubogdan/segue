@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Segue: is this beat one?</title>
-<!-- Plays up to 20 songs from your own folder, four bars each, with a click where Segue hears beat one.
+<title>Mixbandit: is this beat one?</title>
+<!-- Plays up to 20 songs from your own folder, four bars each, with a click where Mixbandit hears beat one.
      Run `tools/get-models.sh beat` and `python3 -m http.server` in the repo, then open http://localhost:8000/tools/beat-one.html -->
 <style>
   :root { color-scheme: dark; } body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0c0d; color: #e8eaec; font: 17px/1.5 system-ui, sans-serif; }
@@ -26,7 +26,7 @@
 <script>
 const $ = (id) => document.getElementById(id), C = DJCore(), WANT = 20, answers = [], ready = [], skipped = [];
 let songs = [], now = null, voices = [], done = false, ctx = null, model = true;
-// The same two steps as in the app: Segue's own analysis, then the grid settled by the beat model.
+// The same two steps as in the app: Mixbandit's own analysis, then the grid settled by the beat model.
 const asker = (w) => { const q = new Map(); let n = 0; w.onmessage = ({ data }) => { const j = q.get(data.id); q.delete(data.id); data.e ? j.no(new Error(data.e)) : j.ok(data.r); }; w.onerror = () => { for (const j of q.values()) j.no(new Error('worker')); q.clear(); }; return (m, give) => new Promise((ok, no) => { q.set(++n, { ok, no }); w.postMessage({ id: n, ...m }, give); }); };
 const think = asker(new Worker(URL.createObjectURL(new Blob([`const C=(${DJCore.toString()})();onmessage=({data:{id,x,heard}})=>{try{postMessage({id,r:C.settle(C.analyze(x),heard)})}catch(e){postMessage({id,e:e.message})}}`]))));
 const hear = asker(new Worker('../listen.js', { name: 'beat' }));

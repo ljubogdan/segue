@@ -1,6 +1,6 @@
 // Scores the ears: tempo, beats and beat one on real songs with a known bar grid.
 //   tools/get-songs.sh ../segue-songs            once, to fetch the songs
-//   node tools/bench.mjs ../segue-songs          Segue alone
+//   node tools/bench.mjs ../segue-songs          Mixbandit alone
 //   node tools/bench.mjs ../segue-songs --net    with the beat model (needs net/, see PLAN.md)
 //   add --names to list every song that is wrong. Needs ffmpeg.
 // Truth: [file, bpm, beats in a bar, seconds of the first beat one, does the file start on beat one].

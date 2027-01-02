@@ -172,7 +172,7 @@ function DJCore() {
     if (t.out - t.in < 32 * P) { t.in = t.start; t.out = t.end; }
   }
 
-  // Takes the beats and bar starts a neural tracker heard (seconds) and turns them into Segue's own exact grid.
+  // Takes the beats and bar starts a neural tracker heard (seconds) and turns them into Mixbandit's own exact grid.
   // The network decides which tempo, which beat and which bar; the onsets decide the milliseconds.
   function adopt(t, { beats, downs }) {
     if (!beats || beats.length < 24) return t;

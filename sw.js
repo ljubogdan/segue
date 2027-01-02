@@ -1,4 +1,4 @@
-// Keeps Segue on the device, so a party goes on without internet. The app itself comes fresh from the web when there is one;
+// Keeps Mixbandit on the device, so a party goes on without internet. The app itself comes fresh from the web when there is one;
 // the listening models are big and never change under the same name, so they are fetched once.
 const SHELL = 'segue-app', MODELS = 'segue-net-1';
 const APP = ['./', 'index.html', 'style.css', ...['player', 'media', 'alac', 'core', 'ear', 'voice', 'moves', 'brain', 'band', 'taste', 'app', 'listen', 'beatnet', 'voicenet'].map((n) => n + '.js')];
